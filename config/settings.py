@@ -415,6 +415,10 @@ CELERY_BEAT_SCHEDULE = {
     "notifications-purge": {"task": "apps.notifications.tasks.purge", "schedule": crontab(hour=3, minute=45)},
     # Each target's required amount for the day, frozen soon after the business day starts.
     "targets-freeze-due": {"task": "apps.targets.tasks.freeze_due", "schedule": crontab(minute="*/15")},
+    # Cart holds that expired or whose tablet signed out (apps/rental/holds.py).
+    # Reads already ignore them; this keeps the one-open-hold index tidy.
+    "rental-release-stale-holds": {"task": "apps.rental.tasks.release_stale_holds",
+                                   "schedule": crontab(minute="*/5")},
 }
 
 # -- Push notifications (apps/notifications) ---------------------------------------------
