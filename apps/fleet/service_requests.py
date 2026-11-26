@@ -20,6 +20,7 @@ New: legacy had no maintenance tables (the AMS/EMS areas were switched off).
 """
 
 import datetime
+import logging
 
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
@@ -43,6 +44,7 @@ from core.enums import ApprovalStatus, Channel
 from core.timezones import zone_for
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+log = logging.getLogger(__name__)
 PAGE_SIZE = 50
 VEHICLE, ASSET = "vehicle", "asset"
 
@@ -212,8 +214,17 @@ def _decide(user, request_id, company_ids, channel, note, status):
 
 def approve(user, request_id, company_ids, channel, note=""):
     """The fault is confirmed: under maintenance until it is put back in
-    service on the web."""
-    return _decide(user, request_id, company_ids, channel, note, ServiceRequestStatus.APPROVED)
+    service on the web. A vehicle's request also goes to ERPNext as a Service
+    Request (sample, 26 Nov 2026) -- never blocking the approval."""
+    req = _decide(user, request_id, company_ids, channel, note, ServiceRequestStatus.APPROVED)
+    if req.vehicle_id:
+        try:
+            from apps.integrations import outbound
+
+            outbound.queue_service_request(req)
+        except Exception:                                 # noqa: BLE001 -- ERPNext must never block it
+            log.exception("ERPNext service request not queued for %s", req.request_no)
+    return req
 
 
 def reject(user, request_id, company_ids, channel, note=""):

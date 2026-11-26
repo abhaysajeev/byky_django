@@ -63,3 +63,43 @@ class ErpnextMessage(models.Model):
 
     def __str__(self):
         return f"{self.doctype} {self.erp_name} ({self.action})"
+
+
+class OutboundKind(models.TextChoices):
+    SERVICE_REQUEST = "service_request", "Service Request"
+    VEHICLE_TRANSFER = "vehicle_transfer", "Vehicle Transfer Request"
+
+
+class OutboundStatus(models.TextChoices):
+    PENDING = "pending", "Pending"           # queued, or waiting to retry
+    DELIVERED = "delivered", "Delivered"     # ERPNext answered received / duplicate
+    REJECTED = "rejected", "Rejected"        # 4xx: data or credentials -- not retried
+    FAILED = "failed", "Failed"              # retries used up
+
+
+class ErpnextOutbound(models.Model):
+    """One message RMS sends to ERPNext (byky_app.rms_inbound, the "RMS and
+    ERPNext APIs" spec of 26 Nov 2026): a Service Request or a Vehicle Transfer
+    Request. The event_id stays the same on every retry; `ref` is the RMS ID
+    ERPNext keys on (service_id / transfer_id). First sample, 26 Nov 2026."""
+
+    event_id = models.UUIDField(primary_key=True, editable=False)
+    kind = models.CharField(max_length=20, choices=OutboundKind.choices)
+    ref = models.CharField(max_length=60, unique=True)
+    payload = models.JSONField()
+    status = models.CharField(max_length=10, choices=OutboundStatus.choices, default=OutboundStatus.PENDING)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    http_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    response = models.JSONField(null=True, blank=True)
+    erp_name = models.CharField(max_length=140, blank=True)
+    last_error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "erpnext_outbound"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.ref} ({self.status})"
+
