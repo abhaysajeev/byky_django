@@ -180,7 +180,12 @@ def send(row):
 
 def reflect(row):
     """Show the send's state on the RMS record it is for."""
-    from apps.fleet.models import InventoryTransfer, ServiceErpState, ServiceRequest, TransferSendState
+    from apps.fleet.models import (
+        InventoryTransfer,
+        ServiceErpState,
+        ServiceRequest,
+        TransferSendState,
+    )
 
     delivered = row.status == OutboundStatus.DELIVERED
     gave_up = row.status in (OutboundStatus.REJECTED, OutboundStatus.FAILED)

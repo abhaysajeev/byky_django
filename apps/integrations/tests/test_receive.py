@@ -13,6 +13,7 @@ import uuid
 import pytest
 from django.core.management import call_command
 
+from apps.integrations.callbacks import CALLBACK_ACTIONS
 from apps.integrations.erpnext import SLUGS
 from apps.integrations.models import ErpnextMessage, ErpnextToken
 from apps.integrations.services import hash_token
@@ -79,7 +80,9 @@ def test_the_same_event_id_again_is_a_duplicate(client, token):
 
 @pytest.mark.parametrize("slug,doctype", sorted(SLUGS.items()))
 def test_every_doctype_has_its_address(client, token, slug, doctype):
-    response = post(client, slug, envelope(doctype=doctype))
+    # A callback answers with its own verbs (apps/integrations/callbacks.py).
+    action = CALLBACK_ACTIONS.get(doctype, ("create",))[0]
+    response = post(client, slug, envelope(doctype=doctype, action=action))
     assert response.status_code == 200 and response.json()["status"] == "received"
     assert ErpnextMessage.objects.get().problems == []
 

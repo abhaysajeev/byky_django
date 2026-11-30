@@ -27,11 +27,11 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.fleet.models import (
-    SERVICE_WAITING_ON_ERPNEXT,
-    ServiceErpState,
     SERVICE_OPEN,
+    SERVICE_WAITING_ON_ERPNEXT,
     Asset,
     AssetType,
+    ServiceErpState,
     ServiceRequest,
     ServiceRequestCounter,
     ServiceRequestStatus,
@@ -226,10 +226,14 @@ def approve(user, request_id, company_ids, channel, note=""):
 
 
 def send_to_erpnext(req):
-    """Queue the ERPNext Service Request (or send the stored one again)."""
+    """Queue the ERPNext Service Request (or send the stored one again). With
+    no ERPNext set up (ERPNEXT_BASE_URL / key / secret) nothing is sent and
+    Back in service is not held -- it would wait for an answer that never comes."""
     from apps.integrations import outbound
     from apps.integrations.models import ErpnextOutbound
 
+    if not outbound.enabled():
+        return req
     try:
         with transaction.atomic():
             ServiceRequest.objects.filter(pk=req.pk).update(erp_state=ServiceErpState.QUEUED, erp_note="")

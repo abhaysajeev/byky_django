@@ -15,8 +15,8 @@
       var modal = go.closest('.scr-modal');
       var action = go.dataset.srGo;
       var url = { approve: root.dataset.approveUrl, reject: root.dataset.rejectUrl,
-                  complete: root.dataset.completeUrl }[action];
-      var note = modal.querySelector('[data-sr-note]');
+                  complete: root.dataset.completeUrl, retry: root.dataset.retryUrl }[action];
+      var note = modal ? modal.querySelector('[data-sr-note]') : null;
       var payload = { note: note ? note.value.trim() : '' };
       if (action === 'complete' && !payload.note) {
         window.BykyCrud.showMessages({ title: 'Could not complete',

@@ -717,3 +717,6 @@ class TransferCounter(models.Model):
 
     class Meta:
         db_table = "transfer_counter"
+
+    def __str__(self):
+        return f"{self.key} {self.last_number}"

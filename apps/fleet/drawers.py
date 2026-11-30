@@ -510,7 +510,43 @@ VEHICLE = {
     ],
 }
 
+# Inventory Transfer (owner, 30 Nov 2026; apps/fleet/transfers.py). The vehicle
+# picker lists the From branch's active vehicles: byky-transfer.js reloads it
+# (BykyMulti.setOptions) from fleet-transfer-vehicles when the branch changes.
+TRANSFER = {
+    "drawer_id": "drawerTransfer",
+    "scr_name": "transfer",
+    "model": "fleet.InventoryTransfer",
+    "add_label": "Raise Transfer",
+    "title_field": "transfer_no",
+    "hide_active": True,
+    "sections": [
+        {
+            "title": "Branches",
+            "fields": [
+                {"id": "from_branch", "label": "From branch", "kind": "select", "required": True,
+                 "options_from": "transfer_branches_list", "option_key": "name", "width": 12},
+                {"id": "to_branch", "label": "To branch", "kind": "select", "required": True,
+                 "options_from": "transfer_branches_list", "option_key": "name", "width": 12},
+            ],
+        },
+        {
+            "title": "Vehicles",
+            "fields": [
+                {"id": "vehicles", "label": "Vehicles", "kind": "multiselect", "width": 12, "required": True,
+                 "options_from": "transfer_no_vehicles", "placeholder": "Pick one or more vehicles",
+                 "searchable": True, "search_label": "Search vehicle code or name",
+                 "empty_text": "Pick the From branch to list its vehicles.",
+                 "help": "Vehicles stay rentable until the transfer is confirmed. One out on rent then "
+                         "moves when it is returned."},
+                {"id": "remarks", "label": "Remarks", "kind": "textarea", "width": 12},
+            ],
+        },
+    ],
+}
+
 SPECS = {
+    "drawer_transfer": TRANSFER,
     "drawer_brand": BRAND,
     "drawer_category": CATEGORY,
     "drawer_vehicle_type": VEHICLE_TYPE,

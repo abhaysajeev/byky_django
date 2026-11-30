@@ -1,6 +1,6 @@
 """Send RMS -> ERPNext requests by hand and see what ERPNext answered (sample, 26 Nov 2026).
 
-  manage.py erpnext_send transfer <vehicle_code> <to_branch_code>   a Vehicle Transfer Request
+  manage.py erpnext_send transfer <transfer_no>                     an Inventory Transfer (e.g. RMS-VT-00001)
   manage.py erpnext_send service <request_no>                       a Service Request (e.g. SRV-ZP1-00001)
   manage.py erpnext_send retry <ref>                                 send a stored message again
   manage.py erpnext_send list                                        the last 20 messages
@@ -12,8 +12,7 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.company.models import Branch
-from apps.fleet.models import ServiceRequest, Vehicle
+from apps.fleet.models import InventoryTransfer, ServiceRequest
 from apps.integrations import outbound
 from apps.integrations.models import ErpnextOutbound
 
@@ -36,16 +35,15 @@ class Command(BaseCommand):
             raise CommandError("Set ERPNEXT_BASE_URL, ERPNEXT_API_KEY and ERPNEXT_API_SECRET first.")
 
         if what == "transfer":
-            if len(args) != 2:
-                raise CommandError("transfer <vehicle_code> <to_branch_code>")
-            vehicle = Vehicle.objects.select_related("current_branch", "company").filter(
-                vehicle_code__iexact=args[0]).first()
-            if vehicle is None or vehicle.current_branch_id is None:
-                raise CommandError(f"No vehicle {args[0]} with a current branch.")
-            target = Branch.objects.filter(company=vehicle.company, short_code__iexact=args[1]).first()
-            if target is None:
-                raise CommandError(f"No branch with code {args[1]}.")
-            row = outbound.queue_vehicle_transfer(vehicle, vehicle.current_branch, target)
+            if len(args) != 1:
+                raise CommandError("transfer <transfer_no>  (raise it on the Inventory Transfer screen first)")
+            transfer = InventoryTransfer.objects.select_related("from_branch", "to_branch", "company").filter(
+                transfer_no__iexact=args[0]).first()
+            if transfer is None:
+                raise CommandError(f"No transfer {args[0]}.")
+            row = ErpnextOutbound.objects.filter(ref=transfer.transfer_no).first() or \
+                outbound.queue_transfer(transfer)
+            row.status = "pending"
         elif what == "service":
             if len(args) != 1:
                 raise CommandError("service <request_no>")

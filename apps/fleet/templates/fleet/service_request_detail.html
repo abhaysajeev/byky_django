@@ -22,7 +22,7 @@ or Reject (the report closes) -- approve right.
 Under maintenance: Back in service, with what was done -- update right; the web
 is the only place for it.
 {% endcomment %}
-<div class="scr" data-service-request data-approve-url="{{ approve_url }}" data-reject-url="{{ reject_url }}" data-complete-url="{{ complete_url }}">
+<div class="scr" data-service-request data-approve-url="{{ approve_url }}" data-reject-url="{{ reject_url }}" data-complete-url="{{ complete_url }}" data-retry-url="{{ retry_url }}">
 
   <div class="scr-head">
     <div>
@@ -42,7 +42,9 @@ is the only place for it.
       <button type="button" class="scr-btn-danger" data-scr-modal-open="service-reject">Reject</button>
       <button type="button" class="scr-btn-primary" data-scr-modal-open="service-approve">Approve</button>
       {% elif req.status == "approved" and perm.update %}
-      <button type="button" class="scr-btn-primary" data-scr-modal-open="service-complete">Back in service</button>
+      {% if erp_retry %}<button type="button" class="scr-btn" data-sr-go="retry">Retry send</button>{% endif %}
+      {% if erp_waiting %}<button type="button" class="scr-btn-primary" disabled title="Waiting for ERPNext to report it serviced or closed">Back in service</button>
+      {% else %}<button type="button" class="scr-btn-primary" data-scr-modal-open="service-complete">Back in service</button>{% endif %}
       {% endif %}
     </div>
   </div>
@@ -66,6 +68,9 @@ is the only place for it.
           {% if req.decided_at %}
           <div class="scr-detail-row"><span class="scr-detail-label">{% if req.status == "rejected" %}Rejected{% else %}Approved{% endif %}</span><span class="scr-detail-value">{{ decided_at|date:"d M Y, H:i" }}{% if req.decided_by %} · {{ req.decided_by.display_name|default:req.decided_by.username }}{% endif %} · {{ req.get_decided_channel_display }}</span></div>
           {% if req.decision_note %}<div class="scr-detail-row"><span class="scr-detail-label">Note</span><span class="scr-detail-value scr-mon-wrap">{{ req.decision_note }}</span></div>{% endif %}
+          {% endif %}
+          {% if req.erp_state %}
+          <div class="scr-detail-row"><span class="scr-detail-label">ERPNext</span><span class="scr-detail-value scr-mon-wrap"><b>{{ req.get_erp_state_display }}</b>{% if req.erp_name %} · {{ req.erp_name }}{% endif %}{% if erp_at %} · {{ erp_at|date:"d M Y, H:i" }}{% endif %}{% if req.erp_note %} · {{ req.erp_note }}{% endif %}{% if erp_waiting and req.status == "approved" %}<br />Back in service is possible once ERPNext reports it serviced or closed.{% elif req.erp_state == "serviced" and req.status == "approved" %}<br />Awaiting confirmation: put it back in service.{% endif %}</span></div>
           {% endif %}
           {% if req.completed_at %}
           <div class="scr-detail-row"><span class="scr-detail-label">Back in service</span><span class="scr-detail-value">{{ completed_at|date:"d M Y, H:i" }}{% if req.completed_by %} · {{ req.completed_by.display_name|default:req.completed_by.username }}{% endif %}</span></div>

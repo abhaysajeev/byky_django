@@ -27,7 +27,8 @@ from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.utils import timezone
 
-from apps.integrations import mapping
+from apps.integrations import callbacks, mapping
+from apps.integrations.callbacks import CALLBACK_ACTIONS
 from apps.integrations.models import OPEN_STATUSES, ErpnextLink, ErpnextMessage, MessageStatus
 from core.enums import ApprovalStatus
 
@@ -142,6 +143,9 @@ def _prepare(message):
     if envelope or not message.doctype or not message.erp_name:
         message.status = MessageStatus.PROBLEM
         message.mapped = {"title": f"{message.doctype or 'Unknown'} · {message.erp_name or '—'}", "envelope": True}
+        return
+    if message.doctype in CALLBACK_ACTIONS:      # ERPNext answering RMS's own request: applied at once
+        callbacks.apply(message)
         return
     if message.doctype in mapping.NOT_APPLIED:
         message.status = MessageStatus.PROBLEM

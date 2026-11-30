@@ -13,12 +13,11 @@ from django.utils import timezone
 
 from apps.company.models import Company, PaymentMode
 from apps.devices import services as devices_services
-from apps.fleet import transfers
 from apps.devices.models import BillKind
 from apps.discount import services as discount_services
 from apps.fare import package_device
 from apps.fare.models import Fare, Package
-from apps.fleet import service_requests
+from apps.fleet import service_requests, transfers
 from apps.fleet.models import Vehicle
 from apps.rental import holds, live, station_sync, test_rides
 from apps.rental.counted import counted

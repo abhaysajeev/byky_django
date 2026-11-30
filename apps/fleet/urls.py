@@ -1,6 +1,6 @@
 from django.urls import path
 
-from apps.fleet import maintenance_views, views
+from apps.fleet import maintenance_views, transfer_views, views
 
 urlpatterns = [
     path("brand/list/", views.BrandListView.as_view(), name="fleet-brand-list"),
@@ -45,6 +45,15 @@ urlpatterns = [
          name="fleet-service-request-reject"),
     path("service-request/<uuid:pk>/complete/", maintenance_views.ServiceRequestComplete.as_view(),
          name="fleet-service-request-complete"),
+    path("service-request/<uuid:pk>/erpnext-retry/", maintenance_views.ServiceRequestErpRetry.as_view(),
+         name="fleet-service-request-erp-retry"),
+    path("transfer/list/", transfer_views.TransferListView.as_view(), name="fleet-transfer-list"),
+    path("transfer/raise/", transfer_views.TransferRaise.as_view(), name="fleet-transfer-raise"),
+    path("transfer/vehicles/", transfer_views.TransferVehicles.as_view(), name="fleet-transfer-vehicles"),
+    path("transfer/<int:pk>/", transfer_views.TransferDetailView.as_view(), name="fleet-transfer-detail"),
+    path("transfer/<int:pk>/cancel/", transfer_views.TransferCancel.as_view(), name="fleet-transfer-cancel"),
+    path("transfer/<int:pk>/confirm/", transfer_views.TransferConfirm.as_view(), name="fleet-transfer-confirm"),
+    path("transfer/<int:pk>/retry/", transfer_views.TransferRetry.as_view(), name="fleet-transfer-retry"),
     path("image-share/list/", maintenance_views.ImageShareListView.as_view(), name="fleet-image-share-list"),
     path("image-share/<uuid:pk>/delete/", maintenance_views.ImageShareDelete.as_view(),
          name="fleet-image-share-delete"),
