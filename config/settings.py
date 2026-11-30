@@ -358,6 +358,11 @@ MONITORING_PURGE_HOURS = 6              # how often the writer clears expired ro
 ERPNEXT_ALLOWED_IPS = env_list("ERPNEXT_ALLOWED_IPS")
 ERPNEXT_SIGNING_SECRET = os.environ.get("ERPNEXT_SIGNING_SECRET", "")
 ERPNEXT_MAX_BODY = 256 * 1024           # bytes; larger bodies are answered 413
+# RMS -> ERPNext (byky_app.rms_inbound): base URL of the ERPNext site and the
+# integration user's API key / secret. Empty base URL = sending is off.
+ERPNEXT_BASE_URL = os.environ.get("ERPNEXT_BASE_URL", "").rstrip("/")
+ERPNEXT_API_KEY = os.environ.get("ERPNEXT_API_KEY", "")
+ERPNEXT_API_SECRET = os.environ.get("ERPNEXT_API_SECRET", "")
 
 # -- Parked sync calls (apps/sync) --------------------------------------------------
 # Resolved and dismissed issues are deleted this long after they were finished,
