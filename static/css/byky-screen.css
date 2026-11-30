@@ -1148,7 +1148,7 @@ textarea.scr-mon-json { display: block; width: 100%; min-height: 420px; resize: 
 .scr-mon-original { margin-top: 10px; }
 .scr-mon-original summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #6b6790; margin-bottom: 8px; }
 @media (max-width: 1100px) {
-  .scr-mon-grid, .scr-mon-grid-wide { grid-template-columns: 1fr; }
+  .scr-mon-grid, .scr-mon-grid-wide { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .scr-mon-toolbar .scr-search { max-width: none; flex-basis: 100%; }
@@ -2087,3 +2087,59 @@ a.scr-x-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .scr-sus-card-edit { height: 30px; padding: 0 12px; font-size: 12px; }
 @media (max-width: 1199px) { .scr-sus-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 767px) { .scr-sus-grid { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 12px; } .scr-sus-view-btn span { display: none; } }
+
+/* -- ERPNext Inbox (apps/integrations; owner, 30 Nov 2026) ------------------------------ */
+.scr-erp-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 22px 0; }
+.scr a.scr-erp-chip, .scr-erp-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid #eeedf5; background: #fff; font-size: 12px; font-weight: 600; color: #4b4770; text-decoration: none; }
+.scr-erp-chip span { font-weight: 500; color: #9490bb; }
+.scr a.scr-erp-chip:hover { border-color: #d3d0e6; color: #1a1640; }
+.scr a.scr-erp-chip.is-on { background: #fbfaff; border-color: #e4e2f0; color: #1a1640; }
+.scr-erp-chip.is-on span { background: #fdeced; color: #c2141a; padding: 1px 7px; border-radius: 99px; font-weight: 600; }
+.scr a.scr-erp-title, .scr-erp-title { font-weight: 600; color: #1a1640; text-decoration: none; }
+.scr-erp-title:hover { text-decoration: underline; }
+.scr-erp-earlier { display: inline-block; margin-left: 8px; font-size: 11px; color: #9490bb; }
+.scr-erp-detail { display: inline-block; margin-right: 10px; }
+.scr-erp-detail + .scr-erp-detail::before { content: "·"; margin-right: 10px; color: #c9c6dd; }
+.scr-erp-why { margin-top: 4px; font-size: 11px; color: #9490bb; max-width: 280px; line-height: 1.4; }
+.scr-erp-bulk { margin-left: 12px; }
+.scr-erp-bulk:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.scr-erp-meta { margin-left: 8px; font-size: 12px; color: #9490bb; }
+.scr-sub .scr-badge + .scr-badge { margin-left: 6px; }
+.scr-erp-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.scr-erp-note { margin-bottom: 20px; padding: 12px 16px; border-radius: 12px; background: #f6f5fc; color: #4b4770;
+  font-size: 13px; line-height: 1.5; }
+.scr-erp-note a { color: #1a1640; font-weight: 600; }
+.scr-erp-note-ok { background: #edf8f1; color: #1d6b3b; }
+.scr-erp-note-bad { background: #fdeeee; color: #a3161b; }
+.scr-erp-problems .scr-form-title { color: #a3161b; }
+.scr-erp-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px;
+  color: #4b4770; line-height: 1.5; }
+.scr-erp-diff { width: 100%; }
+.scr-erp-diff td { vertical-align: top; }
+.scr-erp-old { color: #9490bb; }
+.scr-erp-new { color: #1a1640; font-weight: 600; }
+.scr-erp-empty { margin: 0; font-size: 13px; color: #9490bb; }
+.scr-erp-subhead { margin: 22px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: #9490bb; }
+.scr-erp-fills .scr-field + .scr-field { margin-top: 16px; }
+.scr-erp-kept p { margin: 0; font-size: 12.5px; color: #6b6790; line-height: 1.6; }
+.scr-erp-state { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  font-weight: 600; }
+.scr-erp-state a { color: inherit; }
+.scr-erp-state-linked { background: #edf8f1; color: #1d6b3b; }
+.scr-erp-state-pending { background: #fff6e5; color: #8a5a00; }
+.scr-erp-state-missing { background: #fdeeee; color: #a3161b; }
+.scr-erp-hint { display: inline-block; margin-left: 8px; font-size: 11.5px; color: #9490bb; }
+.scr-erp-history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.scr-erp-history li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; }
+.scr-erp-history li a { color: #4b4770; font-weight: 600; text-decoration: none; min-width: 118px; }
+.scr-erp-history li.is-current a { color: #d81f26; }
+.scr-erp-technical { padding: 18px 22px; }
+.scr-erp-technical > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: #1a1640; }
+.scr-erp-technical[open] > summary { margin-bottom: 12px; }
+@media (max-width: 640px) {
+  .scr-erp-chips { padding: 12px 16px 0; }
+  .scr-erp-bulk { margin-left: 0; width: 100%; justify-content: center; }
+  .scr-erp-why { max-width: none; }
+}

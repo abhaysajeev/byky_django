@@ -21,9 +21,11 @@ from apps.company.scoping import branches_for, companies_for
 from apps.company.writes import WriteView, _payload
 from apps.fleet import asset_checks, image_shares, service_requests
 from apps.fleet.models import (
+    SERVICE_WAITING_ON_ERPNEXT,
     AssetCheck,
     AssetCheckStatus,
     ImageShare,
+    ServiceErpState,
     ServiceRequest,
     ServiceRequestStatus,
 )
@@ -206,6 +208,10 @@ class ServiceRequestDetailView(_InventoryScreen):
             "approve_url": reverse("fleet-service-request-approve", args=[req.pk]),
             "reject_url": reverse("fleet-service-request-reject", args=[req.pk]),
             "complete_url": reverse("fleet-service-request-complete", args=[req.pk]),
+            "retry_url": reverse("fleet-service-request-erp-retry", args=[req.pk]),
+            "erp_waiting": req.erp_state in SERVICE_WAITING_ON_ERPNEXT,
+            "erp_retry": req.erp_state in (ServiceErpState.FAILED, ServiceErpState.QUEUED),
+            "erp_at": local(req.erp_at),
         })
         return context
 
@@ -242,6 +248,14 @@ class ServiceRequestReject(_ServiceWrite):
         return self.answer(lambda data: service_requests.reject(
             request.user, pk, self.company_ids(), DecisionChannel.WEB, str(data.get("note") or "")),
             "Rejected.")
+
+
+class ServiceRequestErpRetry(_ServiceWrite):
+    action = "update"
+
+    def post(self, request, pk):
+        return self.answer(lambda data: service_requests.retry_erpnext(request.user, pk, self.company_ids()),
+                           "Sent to ERPNext again.")
 
 
 class ServiceRequestComplete(_ServiceWrite):

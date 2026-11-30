@@ -64,11 +64,21 @@ class ReceiveView(PublicAPIView):
         tags=["ERPNext Integration"], operation_id="erpnext_receive",
         summary="Receive one ERPNext change (byky_app/rms_sync.py)",
         description=(
-            "One change to one ERPNext record, in byky_app's envelope. Kept in the RMS inbox "
-            "for review; nothing is applied to RMS yet (step 1). Every readable body is answered "
-            "200: problems are noted in the inbox, never refused. Same `event_id` again -> "
-            "`duplicate`. Signed with X-Byky-Timestamp / X-Byky-Signature only when RMS has a "
-            "signing secret set."
+            "One change to one ERPNext record, in byky_app's envelope. Kept in the RMS inbox; "
+            "a master change reaches RMS only when someone approves it there. Every readable body "
+            "is answered 200: problems are noted in the inbox, never refused. Same `event_id` "
+            "again -> `duplicate`. Signed with X-Byky-Timestamp / X-Byky-Signature only when RMS "
+            "has a signing secret set.\n\n"
+            "**Callbacks** -- ERPNext answering what RMS sent it; applied at once, no approval:\n\n"
+            "- `vehicle-transfer-request`: doctype `Vehicle Transfer Request`, `name` = RMS "
+            "`transfer_id` (RMS-VT-00001), `action` = `approved` | `rejected`, "
+            "`data.vehicles` = the approved vehicle numbers (strings or `{vehicle_number}`), "
+            "`data.remarks` optional. Vehicles not listed are not approved.\n"
+            "- `service-request`: doctype `Service Request`, `name` = RMS `service_id` "
+            "(RMS-SRV-ZP1-00001), `action` = `serviced` | `closed`, `data.remarks` (for "
+            "closed: why, e.g. no fault found).\n\n"
+            "An answer RMS cannot use (unknown, cancelled or already answered) is still 200 and "
+            "kept in the inbox with its problem."
         ),
         parameters=[
             OpenApiParameter("slug", OpenApiTypes.STR, OpenApiParameter.PATH, enum=sorted(SLUGS)),
@@ -79,11 +89,23 @@ class ReceiveView(PublicAPIView):
         ],
         request=inline_serializer("ErpnextEnvelope", {
             "event_id": serializers.CharField(), "doctype": serializers.CharField(),
-            "name": serializers.CharField(), "action": serializers.ChoiceField(choices=list(ACTIONS)),
+            "name": serializers.CharField(),
+            "action": serializers.ChoiceField(choices=list(ACTIONS) + ["approved", "rejected", "serviced", "closed"]),
             "modified": serializers.CharField(), "sent_at": serializers.CharField(),
             "company": serializers.CharField(), "data": serializers.DictField(),
         }),
-        examples=[OpenApiExample("Branch create", value=_EXAMPLE, request_only=True)],
+        examples=[
+            OpenApiExample("Branch create", value=_EXAMPLE, request_only=True),
+            OpenApiExample("Transfer approved (callback)", request_only=True, value={
+                "event_id": "5b1e0c3a-7d2f-4b8e-a1c9-3e6f2d4b8a10", "doctype": "Vehicle Transfer Request",
+                "name": "RMS-VT-00001", "action": "approved", "modified": "2026-11-30 11:00:00",
+                "sent_at": "2026-11-30 11:00:02", "company": "BYKY",
+                "data": {"vehicles": ["MO447", "MO448"], "remarks": "MO449 kept at main warehouse"}}),
+            OpenApiExample("Service closed (callback)", request_only=True, value={
+                "event_id": "9e2d4c1b-3a5f-4e7d-8b6c-1f0a2e3d4c5b", "doctype": "Service Request",
+                "name": "RMS-SRV-ZP1-00001", "action": "closed", "modified": "2026-11-30 12:00:00",
+                "sent_at": "2026-11-30 12:00:02", "company": "BYKY", "data": {"remarks": "No fault found"}}),
+        ],
         responses={
             200: OpenApiResponse(_RECEIVED, description="Kept (received) or already kept (duplicate)."),
             401: OpenApiResponse(_ERROR, description="Missing / unknown token, IP not allowed, or bad signature."),

@@ -1,7 +1,7 @@
 {% extends layout_path %}
 {% load static %}
 
-{% block title %}Message {{ message.pk }} - ERPNext Inbox{% endblock title %}
+{% block title %}{{ message.title }} - ERPNext Inbox{% endblock title %}
 
 {% block page_css %}
 {{ block.super }}
@@ -11,14 +11,18 @@
 {% block page_js %}
 {{ block.super }}
 <script src="{% static 'js/byky-screen.js' %}"></script>
+<script src="{% static 'js/byky-erpnext-inbox.js' %}"></script>
 {% endblock page_js %}
 
 {% block content %}
 {% comment %}
-One ERPNext message as it arrived: its envelope, the record's fields, any
-problems found in it, and the whole body. Read only in step 1.
+One ERPNext record's message, organised (owner, 30 Nov 2026): what approving
+it would change in RMS (and anything RMS needs filled in), what ERPNext sent
+-- only the fields RMS uses, with each linked record's state -- the problems,
+and the record's history. Fields RMS does not use, and the technical details,
+are folded away. Approve writes exactly what is shown (pipeline.approve).
 {% endcomment %}
-<div class="scr">
+<div class="scr" data-erp-message data-approve-url="{{ approve_url }}" data-reject-url="{{ reject_url }}" data-retry-url="{{ retry_url }}">
 
   <div class="scr-head">
     <div>
@@ -27,67 +31,196 @@ problems found in it, and the whole body. Read only in step 1.
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"></path></svg>
         <a href="{% url 'integrations-erpnext-inbox' %}">ERPNext Inbox</a>
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"></path></svg>
-        <b>Message {{ message.pk }}</b>
+        <b>{{ message.noun|default:"Record" }}</b>
       </div>
-      <h1 class="scr-title">{{ message.doctype|default:"Unknown record" }}{% if message.erp_name %} · {{ message.erp_name }}{% endif %}</h1>
-      <p class="scr-sub">Message {{ message.pk }} · received {{ message.received_at|date:"d M Y, H:i:s" }}</p>
+      <h1 class="scr-title">{{ message.title }}</h1>
+      <p class="scr-sub">
+        <span class="scr-badge scr-badge-{{ message.status_badge }}"><i></i>{% if message.needs_input and message.status == "pending" %}Needs input{% else %}{{ message.get_status_display }}{% endif %}</span>
+        <span class="scr-badge scr-badge-{{ message.badge }}"><i></i>{{ message.change }}</span>
+        {% if message.erp_modified_at %}<span class="scr-erp-meta">Modified in ERPNext {{ message.erp_modified_at|date:"d M Y, H:i" }}</span>{% endif %}
+      </p>
     </div>
     <div class="scr-head-actions">
-      {% if message.action %}<span class="scr-badge scr-badge-{{ message.badge }}"><i></i>{{ message.action|capfirst }}</span>{% endif %}
       <a href="{% url 'integrations-erpnext-inbox' %}" class="scr-btn">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"></path></svg>
         Back
       </a>
+      {% if can_retry %}<button type="button" class="scr-btn" data-erp-retry>Retry</button>{% endif %}
+      {% if can_approve %}
+      <button type="button" class="scr-btn-danger" data-scr-modal-open="erp-reject">Reject</button>
+      {% if message.status == "pending" or message.status == "failed" %}<button type="button" class="scr-btn-primary" data-erp-approve>Approve</button>{% endif %}
+      {% endif %}
     </div>
   </div>
 
-  {% if message.problems %}
-  <div class="scr-card scr-mon-card">
-    <div class="scr-form-head"><h2 class="scr-form-title">Problems</h2></div>
-    <div class="scr-form-body">
-      <ul class="scr-mon-message-full">{% for problem in message.problems %}<li>{{ problem }}</li>{% endfor %}</ul>
-    </div>
-  </div>
+  {% if message.status == "approved" and message.decided_by %}
+  <div class="scr-erp-note scr-erp-note-ok">Approved by {{ message.decided_by.display_name|default:message.decided_by.username }} on {{ message.decided_at|date:"d M Y, H:i" }}.{% if row_link %} <a href="{{ row_link }}">See it in RMS</a>{% endif %}</div>
+  {% elif message.status == "rejected" %}
+  <div class="scr-erp-note">Rejected by {{ message.decided_by.display_name|default:message.decided_by.username }} on {{ message.decided_at|date:"d M Y, H:i" }}: {{ message.decision_note }}</div>
+  {% elif message.status == "failed" %}
+  <div class="scr-erp-note scr-erp-note-bad">Approval failed, nothing was written: {{ message.error }}</div>
+  {% elif message.status == "waiting" %}
+  <div class="scr-erp-note">Waiting for {{ message.waiting_on }} to be approved first.{% if message.waiting_message %} <a href="{% url 'integrations-erpnext-message' message.waiting_message.pk %}">Open it</a>{% endif %}</div>
+  {% elif message.status == "superseded" and message.superseded_by_id %}
+  <div class="scr-erp-note">A newer change of this record came in. <a href="{% url 'integrations-erpnext-message' message.superseded_by_id %}">Open the newer one</a></div>
   {% endif %}
 
   <div class="scr-mon-grid scr-mon-grid-wide">
-    <div class="scr-card">
-      <div class="scr-form-head"><h2 class="scr-form-title">{% if fields %}Record{% else %}Body{% endif %}</h2></div>
-      <div class="scr-form-body">
-        {% if fields %}
-        <div class="scr-detail-rows">
-          {% for key, value in fields %}
-          <div class="scr-detail-row"><span class="scr-detail-label">{{ key }}</span><span class="scr-detail-value scr-mon-wrap">{% if value is None or value == "" %}—{% else %}{{ value }}{% endif %}</span></div>
-          {% endfor %}
+    <div class="scr-erp-col">
+
+      {% if message.problem_list %}
+      <div class="scr-card scr-erp-problems">
+        <div class="scr-form-head"><h2 class="scr-form-title">Problems</h2></div>
+        <div class="scr-form-body">
+          <ul class="scr-erp-list">{% for problem in message.problem_list %}<li>{{ problem }}</li>{% endfor %}</ul>
         </div>
-        <details class="scr-mon-original">
-          <summary>Whole message as received</summary>
-          <pre class="scr-mon-json">{{ body }}</pre>
-        </details>
-        {% else %}
-        <pre class="scr-mon-json">{{ body|default:"(empty)" }}</pre>
-        {% endif %}
+      </div>
+      {% endif %}
+
+      <div class="scr-card">
+        <div class="scr-form-head"><h2 class="scr-form-title">What will change in RMS</h2></div>
+        <div class="scr-form-body">
+          {% if changes %}
+          <div class="scr-table-scroll scr-sb">
+            <table class="scr-erp-diff">
+              <thead><tr><th>Field</th><th>RMS now</th><th>After approval</th></tr></thead>
+              <tbody>
+                {% for c in changes %}
+                <tr><td>{{ c.label }}</td><td class="scr-erp-old">{{ c.now }}</td><td class="scr-erp-new">{{ c.new }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="scr-erp-empty">{% if message.status == "approved" %}Already written to RMS.{% else %}Nothing would change in RMS.{% endif %}</p>
+          {% endif %}
+
+          {% if fills %}
+          <div class="scr-erp-fills" data-erp-fills>
+            <div class="scr-erp-subhead">RMS needs from you</div>
+            {% for f in fills %}
+            <div class="scr-field">
+              <label class="scr-label" for="erp-fill-{{ f.name }}">{{ f.label }} <span class="scr-required">*</span></label>
+              {% if f.kind == "choice" %}
+              <select id="erp-fill-{{ f.name }}" class="scr-input" data-erp-fill="{{ f.name }}"{% if not can_approve %} disabled{% endif %}>
+                <option value="">Choose…</option>
+                {% for value, label in f.options %}<option value="{{ value }}"{% if value == f.value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+              {% else %}
+              <input id="erp-fill-{{ f.name }}" type="text" class="scr-input" value="{{ f.value }}" data-erp-fill="{{ f.name }}"{% if not can_approve %} disabled{% endif %} />
+              {% endif %}
+              {% if f.note %}<p class="scr-help">{{ f.note }}</p>{% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          {% if kept %}
+          <div class="scr-erp-kept">
+            <div class="scr-erp-subhead">Kept as in RMS</div>
+            <p>{% for c in kept %}{{ c.label }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="scr-card">
+        <div class="scr-form-head"><h2 class="scr-form-title">From ERPNext</h2></div>
+        <div class="scr-form-body">
+          {% if display %}
+          <div class="scr-detail-rows">
+            {% for d in display %}
+            <div class="scr-detail-row">
+              <span class="scr-detail-label">{{ d.label }}</span>
+              <span class="scr-detail-value scr-mon-wrap">
+                {{ d.value }}
+                {% if d.state %}<span class="scr-erp-state scr-erp-state-{{ d.state }}">{% if d.message %}<a href="{% url 'integrations-erpnext-message' d.message %}">{{ d.note }}</a>{% else %}{{ d.note }}{% endif %}</span>
+                {% elif d.note %}<span class="scr-erp-hint">{{ d.note }}</span>{% endif %}
+              </span>
+            </div>
+            {% endfor %}
+          </div>
+          {% else %}
+          <p class="scr-erp-empty">{% if message.mapped.envelope %}This message could not be read; see Technical below.{% else %}No fields RMS uses.{% endif %}</p>
+          {% endif %}
+          {% if extras %}
+          <details class="scr-mon-original">
+            <summary>Other fields ERPNext sent ({{ extras|length }}) — not used by RMS</summary>
+            <div class="scr-detail-rows">
+              {% for e in extras %}<div class="scr-detail-row"><span class="scr-detail-label">{{ e.label }}</span><span class="scr-detail-value scr-mon-wrap">{{ e.value }}</span></div>{% endfor %}
+            </div>
+          </details>
+          {% endif %}
+        </div>
       </div>
     </div>
-    <div class="scr-card">
-      <div class="scr-form-head"><h2 class="scr-form-title">Message</h2></div>
-      <div class="scr-form-body scr-mon-body">
-        <div class="scr-detail-rows">
-          <div class="scr-detail-row"><span class="scr-detail-label">Record type</span><span class="scr-detail-value">{{ message.doctype|default:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">ERPNext name</span><span class="scr-detail-value scr-mon-wrap">{{ message.erp_name|default:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Action</span><span class="scr-detail-value">{{ message.action|default:"—"|capfirst }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Modified in ERPNext</span><span class="scr-detail-value">{{ message.erp_modified|default:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Company</span><span class="scr-detail-value">{{ message.company_name|default:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Event id</span><span class="scr-detail-value scr-mon-wrap">{{ message.event_id }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Received</span><span class="scr-detail-value">{{ message.received_at|date:"d M Y, H:i:s" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Address</span><span class="scr-detail-value scr-mon-wrap">/api/v1/integrations/erpnext/{{ message.slug }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">From</span><span class="scr-detail-value">{{ message.source_ip|default:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Sender</span><span class="scr-detail-value scr-mon-wrap">{{ message.user_agent|default:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Token</span><span class="scr-detail-value">{{ message.token.label|default:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Status</span><span class="scr-detail-value">{{ message.get_status_display }}</span></div>
+
+    <div class="scr-erp-col">
+      <div class="scr-card">
+        <div class="scr-form-head"><h2 class="scr-form-title">History of this record</h2></div>
+        <div class="scr-form-body">
+          <ol class="scr-erp-history">
+            {% for h in history %}
+            <li class="{% if h.pk == message.pk %}is-current{% endif %}">
+              <a href="{% url 'integrations-erpnext-message' h.pk %}">{{ h.received_at|date:"d M Y, H:i" }}</a>
+              <span class="scr-badge scr-badge-{{ h.badge }}"><i></i>{{ h.change }}</span>
+              <span class="scr-badge scr-badge-{{ h.status_badge }}"><i></i>{{ h.get_status_display }}</span>
+              {% if h.decided_by %}<span class="scr-erp-hint">by {{ h.decided_by.display_name|default:h.decided_by.username }}</span>{% endif %}
+            </li>
+            {% endfor %}
+          </ol>
         </div>
+      </div>
+
+      <div class="scr-card">
+        <details class="scr-erp-technical">
+          <summary>Technical</summary>
+          <div class="scr-detail-rows">
+            <div class="scr-detail-row"><span class="scr-detail-label">Message</span><span class="scr-detail-value">#{{ message.pk }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">ERPNext type</span><span class="scr-detail-value">{{ message.doctype|default:"—" }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">ERPNext name</span><span class="scr-detail-value scr-mon-wrap">{{ message.erp_name|default:"—" }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">Sent as</span><span class="scr-detail-value">{{ message.action|default:"—"|capfirst }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">Received</span><span class="scr-detail-value">{{ message.received_at|date:"d M Y, H:i:s" }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">Event id</span><span class="scr-detail-value scr-mon-wrap">{{ message.event_id }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">Address</span><span class="scr-detail-value scr-mon-wrap">/api/v1/integrations/erpnext/{{ message.slug }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">From</span><span class="scr-detail-value">{{ message.source_ip|default:"—" }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">Sender</span><span class="scr-detail-value scr-mon-wrap">{{ message.user_agent|default:"—" }}</span></div>
+            <div class="scr-detail-row"><span class="scr-detail-label">Token</span><span class="scr-detail-value">{{ message.token.label|default:"—" }}</span></div>
+          </div>
+          {% if not personal %}
+          <details class="scr-mon-original">
+            <summary>Whole message as received</summary>
+            <pre class="scr-mon-json">{{ body }}</pre>
+          </details>
+          {% endif %}
+        </details>
       </div>
     </div>
   </div>
+
+  {% if can_approve %}
+  <div class="scr-modal-veil" data-scr-modal-veil="erp-reject" hidden></div>
+  <div class="scr-modal" data-scr-modal="erp-reject" hidden role="dialog" aria-modal="true" aria-labelledby="erp-reject-title">
+    <div class="scr-modal-head">
+      <div>
+        <div class="scr-modal-title" id="erp-reject-title">Reject this change</div>
+        <p class="scr-modal-sub">Nothing is written to RMS. ERPNext is not told; fix the record there if it is wrong.</p>
+      </div>
+      <button type="button" class="scr-drawer-close" data-scr-modal-close aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+      </button>
+    </div>
+    <div class="scr-modal-body">
+      <div class="scr-field">
+        <label class="scr-label" for="erp-reject-note">Reason <span class="scr-required">*</span></label>
+        <textarea id="erp-reject-note" class="scr-input scr-textarea" rows="3" maxlength="500" data-erp-reject-note></textarea>
+      </div>
+    </div>
+    <div class="scr-modal-foot">
+      <button type="button" class="scr-btn-secondary" data-scr-modal-close>Cancel</button>
+      <button type="button" class="scr-btn-danger" data-erp-reject>Reject</button>
+    </div>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

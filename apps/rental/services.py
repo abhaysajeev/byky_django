@@ -17,7 +17,7 @@ from apps.devices.models import BillKind
 from apps.discount import services as discount_services
 from apps.fare import package_device
 from apps.fare.models import Fare, Package
-from apps.fleet import service_requests
+from apps.fleet import service_requests, transfers
 from apps.fleet.models import Vehicle
 from apps.rental import holds, live, station_sync, test_rides
 from apps.rental.counted import counted
@@ -767,6 +767,7 @@ def return_item(session, values, request_data, reply_for):
         item.overtime_amount, item.total_amount = values["overtime_amount"], values["total_amount"]
         item.modified_by = session.user
         item.save()
+        transfers.release_after_commit([item.vehicle_id])
         event = {
             "action": OrderAction.RETURN, "item": item, "happened_at": values["returned_at"],
             "device": session.device, "user": session.user,
@@ -841,6 +842,7 @@ def replace_item(session, values, request_data, reply_for, *, replay=False):
         old.status, old.end_time, old.reason = OrderItemStatus.REPLACED, values["replaced_at"], values["reason"]
         old.modified_by = session.user
         old.save()
+        transfers.release_after_commit([old.vehicle_id])
         refs = _line_refs(order.company, session.branch, [new_item], order_id=order.pk,
                           session=session, replay=replay)
         [line] = _new_lines(order, [new_item], refs, session.user, replaced_item=old)
@@ -869,6 +871,7 @@ def remove_item(session, values, request_data, reply_for):
         line.status, line.end_time, line.reason = OrderItemStatus.REMOVED, values["removed_at"], values["reason"]
         line.modified_by = session.user
         line.save()
+        transfers.release_after_commit([line.vehicle_id])
         event = {
             "action": OrderAction.REMOVE, "item": line, "happened_at": values["removed_at"],
             "device": session.device, "user": session.user,

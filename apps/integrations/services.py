@@ -19,6 +19,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.integrations.callbacks import CALLBACK_ACTIONS
 from apps.integrations.erpnext import ACTIONS, SLUGS
 from apps.integrations.models import ErpnextMessage, ErpnextToken
 
@@ -122,8 +123,9 @@ def read(slug, raw):
     if sent_doctype != doctype:
         problems.append(f"doctype is {sent_doctype!r}; this address is for {doctype!r}")
     action = _text(body.get("action"), 20, "action", problems)
-    if action not in ACTIONS:
-        problems.append(f"action {action!r} is not one of {', '.join(ACTIONS)}")
+    allowed = CALLBACK_ACTIONS.get(doctype, ACTIONS)        # a callback answers with its own verbs
+    if action not in allowed:
+        problems.append(f"action {action!r} is not one of {', '.join(allowed)}")
     name = _text(body.get("name"), 140, "name", problems)
     if not name:
         problems.append("name is missing")
@@ -159,4 +161,8 @@ def receive(slug, raw, *, token, source_ip, user_agent):
             )
     except IntegrityError:          # the same event_id arriving twice at once
         return ErpnextMessage.objects.get(event_id=event_id), False
+    # Step 2: work out what approving it would do, after the reply (never in it).
+    from apps.integrations import pipeline
+
+    transaction.on_commit(lambda: pipeline.queue_prepare(message.pk))
     return message, True

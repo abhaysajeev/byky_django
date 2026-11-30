@@ -153,6 +153,8 @@ PAGES = [
     # approve = approve or reject a report (web and manager app); update = back in service.
     ("fleet.service_request", "fleet", "Service & Maintenance", "fleet-service-request-list",
      ["read", "approve", "update"], 8, False),
+    # Inventory Transfer (owner, 30 Nov 2026): create = raise, cancel and confirm.
+    ("fleet.inventory_transfer", "fleet", "Inventory Transfer", "fleet-transfer-list", ["read", "create"], 8, False),
     # What can be wrong -- the list the tablet offers when reporting.
     ("fleet.issue_type", "fleet", "Issue Type", "fleet-issue-type-list", CRUD_PRINT, 5, False),
     # Inspections from the tablet, with photos: view only.
