@@ -55,17 +55,17 @@ All on the create right (owner, 30 Nov 2026).
       </div>
       <div class="scr-form-body scr-mon-body">
         <div class="scr-detail-rows">
-          <div class="scr-detail-row"><span class="scr-detail-label">From</span><span class="scr-detail-value">{{ t.from_branch.name }} ({{ t.from_branch.short_code }})</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">To</span><span class="scr-detail-value">{{ t.to_branch.name }} ({{ t.to_branch.short_code }})</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Raised</span><span class="scr-detail-value">{{ requested_at|date:"d M Y, H:i" }} · {{ t.requested_by.display_name|default:t.requested_by.username }}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">From</span><span class="scr-detail-value scr-mon-wrap">{{ t.from_branch.name }} ({{ t.from_branch.short_code }})</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">To</span><span class="scr-detail-value scr-mon-wrap">{{ t.to_branch.name }} ({{ t.to_branch.short_code }})</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Raised</span><span class="scr-detail-value scr-mon-wrap">{{ requested_at|date:"d M Y, H:i" }} · {{ t.requested_by.display_name|default:t.requested_by.username }}</span></div>
           {% if t.remarks %}<div class="scr-detail-row"><span class="scr-detail-label">Remarks</span><span class="scr-detail-value scr-mon-wrap">{{ t.remarks }}</span></div>{% endif %}
           <div class="scr-detail-row"><span class="scr-detail-label">ERPNext</span><span class="scr-detail-value scr-mon-wrap">{% if t.status == "pending_erpnext" %}{{ t.get_send_state_display }}{% if t.send_state == "failed" and t.send_error %} · {{ t.send_error|truncatechars:200 }}{% endif %}{% elif t.erpnext_at %}{% if t.status == "rejected" %}Rejected{% else %}Approved{% endif %} {{ erpnext_at|date:"d M Y, H:i" }}{% if t.erpnext_note %} · {{ t.erpnext_note }}{% endif %}{% else %}—{% endif %}{% if t.erp_name %} · {{ t.erp_name }}{% endif %}</span></div>
-          {% if t.confirmed_at %}<div class="scr-detail-row"><span class="scr-detail-label">Confirmed</span><span class="scr-detail-value">{{ confirmed_at|date:"d M Y, H:i" }}{% if t.confirmed_by %} · {{ t.confirmed_by.display_name|default:t.confirmed_by.username }}{% endif %}</span></div>{% endif %}
+          {% if t.confirmed_at %}<div class="scr-detail-row"><span class="scr-detail-label">Confirmed</span><span class="scr-detail-value scr-mon-wrap">{{ confirmed_at|date:"d M Y, H:i" }}{% if t.confirmed_by %} · {{ t.confirmed_by.display_name|default:t.confirmed_by.username }}{% endif %}</span></div>{% endif %}
           {% if t.cancelled_at %}
-          <div class="scr-detail-row"><span class="scr-detail-label">Cancelled</span><span class="scr-detail-value">{{ cancelled_at|date:"d M Y, H:i" }}{% if t.cancelled_by %} · {{ t.cancelled_by.display_name|default:t.cancelled_by.username }}{% endif %}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Cancelled</span><span class="scr-detail-value scr-mon-wrap">{{ cancelled_at|date:"d M Y, H:i" }}{% if t.cancelled_by %} · {{ t.cancelled_by.display_name|default:t.cancelled_by.username }}{% endif %}</span></div>
           <div class="scr-detail-row"><span class="scr-detail-label">Reason</span><span class="scr-detail-value scr-mon-wrap">{{ t.cancel_reason }}</span></div>
           {% endif %}
-          {% if counts.waiting_return %}<div class="scr-detail-row"><span class="scr-detail-label">Out on rent</span><span class="scr-detail-value">{{ counts.waiting_return }} vehicle{{ counts.waiting_return|pluralize }} move{{ counts.waiting_return|pluralize:"s," }} to {{ t.to_branch.name }} when returned</span></div>{% endif %}
+          {% if counts.waiting_return %}<div class="scr-detail-row"><span class="scr-detail-label">Out on rent</span><span class="scr-detail-value scr-mon-wrap">{{ counts.waiting_return }} vehicle{{ counts.waiting_return|pluralize }} move{{ counts.waiting_return|pluralize:"s," }} to {{ t.to_branch.name }} when returned</span></div>{% endif %}
         </div>
       </div>
     </div>
@@ -120,7 +120,7 @@ All on the create right (owner, 30 Nov 2026).
     <div class="scr-modal-head">
       <div>
         <div class="scr-modal-title">Confirm {{ t.transfer_no }}</div>
-        <p class="scr-modal-sub">ERPNext approved {{ counts.approved }} vehicle{{ counts.approved|pluralize }}{% if counts.rejected %} ({{ counts.rejected }} not approved){% endif %}. They move to {{ t.to_branch.name }} now; any out on rent move when returned.</p>
+        <p class="scr-modal-sub">ERPNext approved {{ counts.approved }} vehicle{{ counts.approved|pluralize }}{% if counts.rejected %} ({{ counts.rejected }} not approved){% endif %}. {% if counts.approved == 1 %}It moves{% else %}They move{% endif %} to {{ t.to_branch.name }} now; a vehicle out on rent moves when it is returned.</p>
       </div>
       <button type="button" class="scr-drawer-close" data-scr-modal-close aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg>

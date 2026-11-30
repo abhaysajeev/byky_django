@@ -298,8 +298,8 @@ field.readonly       always read-only -- a value this screen displays but
       </label>
       {% endif %}
       <button type="button" class="byky-btn-text" data-bs-dismiss="offcanvas">Cancel</button>
-      <button type="submit" class="byky-btn-outline" data-scr-save="new">Save &amp; New</button>
-      <button type="submit" class="byky-btn-primary" data-scr-save="close">Save</button>
+      {% if not spec.hide_save_new %}<button type="submit" class="byky-btn-outline" data-scr-save="new">Save &amp; New</button>{% endif %}
+      <button type="submit" class="byky-btn-primary" data-scr-save="close">{{ spec.save_label|default:"Save" }}</button>
     </div>
   </form>
 </div>

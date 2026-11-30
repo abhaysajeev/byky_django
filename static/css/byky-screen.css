@@ -1148,7 +1148,7 @@ textarea.scr-mon-json { display: block; width: 100%; min-height: 420px; resize: 
 .scr-mon-original { margin-top: 10px; }
 .scr-mon-original summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #6b6790; margin-bottom: 8px; }
 @media (max-width: 1100px) {
-  .scr-mon-grid, .scr-mon-grid-wide { grid-template-columns: 1fr; }
+  .scr-mon-grid, .scr-mon-grid-wide { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .scr-mon-toolbar .scr-search { max-width: none; flex-basis: 100%; }
@@ -2090,19 +2090,20 @@ a.scr-x-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* -- ERPNext Inbox (apps/integrations; owner, 30 Nov 2026) ------------------------------ */
 .scr-erp-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 22px 0; }
-.scr-erp-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px;
+.scr a.scr-erp-chip, .scr-erp-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px;
   border: 1px solid #eeedf5; background: #fff; font-size: 12px; font-weight: 600; color: #4b4770; text-decoration: none; }
 .scr-erp-chip span { font-weight: 500; color: #9490bb; }
-.scr-erp-chip:hover { border-color: #d3d0e6; color: #1a1640; }
-.scr-erp-chip.is-on { background: #1a1640; border-color: #1a1640; color: #fff; }
-.scr-erp-chip.is-on span { color: #c9c6dd; }
-.scr-erp-title { font-weight: 600; color: #1a1640; text-decoration: none; }
+.scr a.scr-erp-chip:hover { border-color: #d3d0e6; color: #1a1640; }
+.scr a.scr-erp-chip.is-on { background: #fbfaff; border-color: #e4e2f0; color: #1a1640; }
+.scr-erp-chip.is-on span { background: #fdeced; color: #c2141a; padding: 1px 7px; border-radius: 99px; font-weight: 600; }
+.scr a.scr-erp-title, .scr-erp-title { font-weight: 600; color: #1a1640; text-decoration: none; }
 .scr-erp-title:hover { text-decoration: underline; }
 .scr-erp-earlier { display: inline-block; margin-left: 8px; font-size: 11px; color: #9490bb; }
 .scr-erp-detail { display: inline-block; margin-right: 10px; }
 .scr-erp-detail + .scr-erp-detail::before { content: "·"; margin-right: 10px; color: #c9c6dd; }
 .scr-erp-why { margin-top: 4px; font-size: 11px; color: #9490bb; max-width: 280px; line-height: 1.4; }
-.scr-erp-bulk { margin-left: auto; }
+.scr-erp-bulk { margin-left: 12px; }
+.scr-erp-bulk:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
 .scr-erp-meta { margin-left: 8px; font-size: 12px; color: #9490bb; }
 .scr-sub .scr-badge + .scr-badge { margin-left: 6px; }
 .scr-erp-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }

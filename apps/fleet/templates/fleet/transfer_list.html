@@ -95,7 +95,7 @@ vehicles move. The row opens the transfer.
             </td>
           </tr>
           {% empty %}
-          <tr><td colspan="6" style="padding:0"><div class="scr-empty"><div><div class="scr-empty-title">{% if filtered %}No transfers match{% else %}No {{ tab_label|lower }} transfers{% endif %}</div><p class="scr-empty-sub">{% if filtered %}Change or clear the filters.{% else %}Raise a transfer to move vehicles from one branch to another.{% endif %}</p></div></div></td></tr>
+          <tr><td colspan="6" style="padding:0"><div class="scr-empty"><div><div class="scr-empty-title">{% if filtered %}No transfers match{% else %}Nothing in {{ tab_label }}{% endif %}</div><p class="scr-empty-sub">{% if filtered %}Change or clear the filters.{% else %}Raise a transfer to move vehicles from one branch to another.{% endif %}</p></div></div></td></tr>
           {% endfor %}
         </tbody>
       </table>

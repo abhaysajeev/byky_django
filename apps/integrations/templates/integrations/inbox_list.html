@@ -60,17 +60,17 @@ here several pending ones at once, or one by one on the record's page.
       </div>
       <button type="submit" class="scr-btn">Search</button>
       {% if filtered %}<a href="?tab={{ tab }}" class="scr-btn-secondary">Clear</a>{% endif %}
-      {% if can_approve and tab == "pending" %}
+      <span class="scr-toolbar-count">{{ page.paginator.count }} record{{ page.paginator.count|pluralize }}</span>
+      {% if can_approve and tab == "pending" and rows %}
       <button type="button" class="scr-btn-primary scr-erp-bulk" data-erp-bulk disabled>Approve selected <span data-erp-bulk-count></span></button>
       {% endif %}
-      <span class="scr-toolbar-count">{{ page.paginator.count }} record{{ page.paginator.count|pluralize }}</span>
     </form>
 
     <div class="scr-table-scroll scr-sb">
       <table class="scr-erp-table">
         <thead>
           <tr>
-            {% if can_approve and tab == "pending" %}<th class="scr-rel-check"><input type="checkbox" class="scr-check" data-erp-check-all aria-label="Select every record shown that can be approved" /></th>{% endif %}
+            {% if can_approve and tab == "pending" and rows %}<th class="scr-rel-check"><input type="checkbox" class="scr-check" data-erp-check-all aria-label="Select every record shown that can be approved" /></th>{% endif %}
             <th>Record</th>
             <th>Key details</th>
             <th>Change</th>
@@ -81,7 +81,7 @@ here several pending ones at once, or one by one on the record's page.
         <tbody>
           {% for m in rows %}
           <tr class="scr-mon-row" data-scr-href="{% url 'integrations-erpnext-message' m.pk %}">
-            {% if can_approve and tab == "pending" %}
+            {% if can_approve and tab == "pending" and rows %}
             <td class="scr-rel-check">{% if m.status == "pending" and not m.needs_input %}<input type="checkbox" class="scr-check" value="{{ m.pk }}" data-erp-check aria-label="Select {{ m.title }}" />{% endif %}</td>
             {% endif %}
             <td>

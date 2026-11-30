@@ -520,6 +520,8 @@ TRANSFER = {
     "add_label": "Raise Transfer",
     "title_field": "transfer_no",
     "hide_active": True,
+    "hide_save_new": True,                  # a transfer is raised once, then followed on its page
+    "save_label": "Raise and send to ERPNext",
     "sections": [
         {
             "title": "Branches",
