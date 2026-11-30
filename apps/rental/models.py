@@ -24,7 +24,8 @@ the same gap crew.EmployeeBlockLog fills for staff.
 import re
 
 from django.db import models
-from django.db.models import Case, F, Value, When
+from django.db.models import Case, F, Max, Value, When
+from django.db.models.functions import Cast, Substr
 
 from core.models import ApprovalMixin, TimeStampedModel
 
@@ -146,6 +147,39 @@ class Customer(ApprovalMixin, TimeStampedModel):
     @property
     def full_name(self):
         return " ".join(part for part in (self.first_name, self.last_name) if part)
+
+
+CUSTOMER_CODE_RE = r"^CU[0-9]+$"
+
+
+def highest_code_number(customers):
+    """The highest CU number among `customers` (a queryset of one company's
+    customers), compared as numbers -- CU1000 beats CU999. 0 when none. One
+    query. Shared by the counter's seed (migration 0032) and by
+    services.next_customer_code for a company without a counter yet."""
+    top = (customers.filter(customer_code__regex=CUSTOMER_CODE_RE)
+           .annotate(code_number=Cast(Substr("customer_code", 3), models.BigIntegerField()))
+           .aggregate(top=Max("code_number"))["top"])
+    return top or 0
+
+
+class CustomerCounter(models.Model):
+    """The last customer-code number given in a company (CU0001, CU0002 ...).
+    Taken under a row lock inside the create's transaction
+    (services.next_customer_code): one small update per create, two creates
+    never share a code, and a failed create rolls its number back -- no gaps.
+    Replaces a text-sorted Max()+1 that stepped through every code past CU999
+    (2,281 queries, 1.3 s per create on live, 30 Nov 2026)."""
+
+    company = models.OneToOneField("company.Company", primary_key=True, on_delete=models.CASCADE,
+                                   related_name="+")
+    last_number = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "customer_counter"
+
+    def __str__(self):
+        return f"{self.company_id}: {self.last_number}"
 
 
 class CustomerBlockAction(models.TextChoices):
