@@ -45,17 +45,36 @@ def _local(moment, company):
     return timezone.localtime(moment, zone_for(company)).strftime(TIME)
 
 
-def _queue(kind, ref, data, company):
+def _queue(kind, ref, data, company, action="create"):
     """Store the message and send it after the caller's transaction commits."""
     event_id = uuid.uuid4()
     row = ErpnextOutbound.objects.create(
         event_id=event_id, kind=kind, ref=ref,
-        payload={"event_id": str(event_id), "action": "create", "sent_at": "", "data": data},
+        payload={"event_id": str(event_id), "action": action, "sent_at": "", "data": data},
     )
-    if enabled():
-        from apps.integrations import tasks
+    transaction.on_commit(lambda: hand_to_worker(row.pk))
+    return row
 
-        transaction.on_commit(lambda: tasks.send_outbound.delay(str(row.pk)))
+
+def hand_to_worker(event_id):
+    """Send it from the worker -- when ERPNext is set up; else it waits queued
+    (the screens say so) and is sent once the settings exist and it is retried."""
+    if not enabled():
+        return
+    from apps.integrations import tasks
+
+    try:
+        tasks.send_outbound.apply_async(args=[str(event_id)])
+    except Exception:  # noqa: BLE001 -- a broker outage must not fail the change that caused it
+        log.warning("could not queue ERPNext message %s", event_id, exc_info=True)
+
+
+def resend(row):
+    """Try a failed or rejected message again (Retry send on the screens)."""
+    ErpnextOutbound.objects.filter(pk=row.pk).update(status=OutboundStatus.PENDING, last_error="")
+    row.refresh_from_db()
+    reflect(row)
+    hand_to_worker(row.pk)
     return row
 
 
@@ -78,26 +97,30 @@ def queue_service_request(req):
     return _queue(OutboundKind.SERVICE_REQUEST, data["service_id"], data, req.company)
 
 
-def next_transfer_id():
-    last = (ErpnextOutbound.objects.filter(kind=OutboundKind.VEHICLE_TRANSFER)
-            .order_by("-created_at").values_list("ref", flat=True).first())
-    number = int(last.rsplit("-", 1)[1]) + 1 if last else 1
-    return f"RMS-VT-{number:05d}"
-
-
-def queue_vehicle_transfer(vehicle, source_branch, target_branch, requested_on=None):
-    """A vehicle to move between branches. Branches go by name (ERPNext accepts
-    name or code). Nothing moves in RMS here."""
+def queue_transfer(transfer):
+    """An Inventory Transfer (owner, 30 Nov 2026): one request, every vehicle.
+    ERPNext names its document by `transfer_id`; branches go by their **code**,
+    which is the ERPNext Branch name (§18). Nothing moves in RMS here."""
     data = {
-        "transfer_id": next_transfer_id(),
-        "vehicle_number": vehicle.vehicle_code,
-        "source_branch": source_branch.name,
-        "target_branch": target_branch.name,
-        "requested_on": _local(requested_on or timezone.now(), vehicle.company),
+        "transfer_id": transfer.transfer_no,
+        "source_branch": transfer.from_branch.short_code,
+        "target_branch": transfer.to_branch.short_code,
+        "requested_on": _local(transfer.requested_at, transfer.company),
+        "remarks": transfer.remarks,
+        "vehicles": [
+            {"vehicle_number": line.vehicle.vehicle_code, **({"rfid_epc": line.vehicle.rfid_epc}
+                                                            if line.vehicle.rfid_epc else {})}
+            for line in transfer.lines.select_related("vehicle").order_by("id")
+        ],
     }
-    if vehicle.rfid_epc:
-        data["rfid_epc"] = vehicle.rfid_epc
-    return _queue(OutboundKind.VEHICLE_TRANSFER, data["transfer_id"], data, vehicle.company)
+    return _queue(OutboundKind.VEHICLE_TRANSFER, transfer.transfer_no, data, transfer.company)
+
+
+def queue_transfer_cancel(transfer):
+    """RMS cancelled a transfer still pending in ERPNext: discard the draft."""
+    data = {"transfer_id": transfer.transfer_no, "reason": transfer.cancel_reason}
+    return _queue(OutboundKind.VEHICLE_TRANSFER, f"{transfer.transfer_no}/cancel", data, transfer.company,
+                  action="cancel")
 
 
 # -- Sending -------------------------------------------------------------------------------
@@ -151,4 +174,33 @@ def send(row):
             raise Retry(row.last_error)
         row.status = OutboundStatus.REJECTED
     row.save()
+    reflect(row)
     return row
+
+
+def reflect(row):
+    """Show the send's state on the RMS record it is for."""
+    from apps.fleet.models import InventoryTransfer, ServiceErpState, ServiceRequest, TransferSendState
+
+    delivered = row.status == OutboundStatus.DELIVERED
+    gave_up = row.status in (OutboundStatus.REJECTED, OutboundStatus.FAILED)
+    if row.kind == OutboundKind.VEHICLE_TRANSFER and "/" not in row.ref:
+        state = (TransferSendState.SENT if delivered else TransferSendState.FAILED if gave_up
+                 else TransferSendState.QUEUED)
+        values = {"send_state": state, "send_error": "" if delivered else (row.last_error or "")[:2000]}
+        if delivered and row.erp_name:
+            values["erp_name"] = row.erp_name
+        InventoryTransfer.objects.filter(transfer_no=row.ref).update(**values)
+    elif row.kind == OutboundKind.SERVICE_REQUEST:
+        req_no = row.ref.removeprefix("RMS-")
+        # Only while ERPNext has not answered yet (a callback outranks a send result).
+        waiting = ServiceRequest.objects.filter(request_no=req_no,
+                                                erp_state__in=(ServiceErpState.QUEUED, ServiceErpState.SENT,
+                                                               ServiceErpState.FAILED))
+        state = (ServiceErpState.SENT if delivered else ServiceErpState.FAILED if gave_up else ServiceErpState.QUEUED)
+        values = {"erp_state": state}
+        if delivered and row.erp_name:
+            values["erp_name"] = row.erp_name
+        if gave_up:
+            values["erp_note"] = (row.last_error or "")[:500]
+        waiting.update(**values)

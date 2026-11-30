@@ -11,15 +11,17 @@
 {% block page_js %}
 {{ block.super }}
 <script src="{% static 'js/byky-screen.js' %}"></script>
+<script src="{% static 'js/byky-erpnext-inbox.js' %}"></script>
 {% endblock page_js %}
 
 {% block content %}
 {% comment %}
-Every message ERPNext has sent (apps/integrations), newest first, exactly as it
-came. Step 1 of design/10-erpnext-integration.md: kept and shown only -- nothing
-is written to RMS from here yet. A row opens the message.
+What ERPNext sent, one row per ERPNext record (its newest message), in RMS
+words (owner, 30 Nov 2026). Tabs by what needs doing; record-type chips with
+counts. Nothing reaches RMS but by Approve (apps/integrations/pipeline.py):
+here several pending ones at once, or one by one on the record's page.
 {% endcomment %}
-<div class="scr">
+<div class="scr" data-erp-inbox data-bulk-url="{{ bulk_url }}">
 
   <div class="scr-head">
     <div>
@@ -29,60 +31,73 @@ is written to RMS from here yet. A row opens the message.
         <b>ERPNext Inbox</b>
       </div>
       <h1 class="scr-title">ERPNext Inbox</h1>
-      <p class="scr-sub">Changes ERPNext has sent, kept as they arrived. Nothing is applied to RMS yet — approving them comes next.</p>
+      <p class="scr-sub">Records ERPNext has sent. Each one shows what it would change in RMS; nothing is written until it is approved.</p>
     </div>
   </div>
 
   <div class="scr-card" data-scr-server-paged>
+    <div class="scr-content-tabs">
+      {% for value, label, count in tabs %}
+      <a class="scr-content-tab{% if value == tab %} is-on{% endif %}" href="?tab={{ value }}{% if filter_query %}&amp;{{ filter_query }}{% endif %}">{{ label }} <span class="scr-content-tab-count">{{ count }}</span></a>
+      {% endfor %}
+    </div>
+
+    {% if types %}
+    <div class="scr-erp-chips" role="group" aria-label="Record type">
+      <a class="scr-erp-chip{% if not doctype %} is-on{% endif %}" href="?tab={{ tab }}{% if params.q %}&amp;q={{ params.q|urlencode }}{% endif %}">All</a>
+      {% for value, label, count in types %}
+      <a class="scr-erp-chip{% if doctype == value %} is-on{% endif %}" href="?tab={{ tab }}&amp;doctype={{ value|urlencode }}{% if params.q %}&amp;q={{ params.q|urlencode }}{% endif %}">{{ label }} <span>{{ count }}</span></a>
+      {% endfor %}
+    </div>
+    {% endif %}
+
     <form method="get" class="scr-toolbar scr-mon-toolbar" data-scr-autosubmit>
+      <input type="hidden" name="tab" value="{{ tab }}" />
+      {% if doctype %}<input type="hidden" name="doctype" value="{{ doctype }}" />{% endif %}
       <div class="scr-search">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9490bb" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.6-3.6"></path></svg>
-        <input type="text" name="q" value="{{ params.q }}" placeholder="ERPNext name, event id or message no" aria-label="Search messages" />
+        <input type="text" name="q" value="{{ params.q }}" placeholder="Code or name" aria-label="Search records" />
       </div>
-      <select name="doctype" class="scr-input scr-list-select" aria-label="Record type">
-        <option value="">Any record type</option>
-        {% for doctype, count in doctypes %}<option value="{{ doctype }}"{% if params.doctype == doctype %} selected{% endif %}>{{ doctype }} ({{ count }})</option>{% endfor %}
-      </select>
-      <select name="action" class="scr-input scr-list-select" aria-label="Action">
-        <option value="">Any action</option>
-        {% for action in actions %}<option value="{{ action }}"{% if params.action == action %} selected{% endif %}>{{ action|capfirst }}</option>{% endfor %}
-      </select>
-      <select name="problems" class="scr-input scr-list-select" aria-label="Problems">
-        <option value="">Any problems</option>
-        <option value="yes"{% if params.problems == "yes" %} selected{% endif %}>With problems</option>
-        <option value="no"{% if params.problems == "no" %} selected{% endif %}>Without problems</option>
-      </select>
-      <button type="submit" class="scr-btn">Filter</button>
-      {% if filtered %}<a href="{% url 'integrations-erpnext-inbox' %}" class="scr-btn-secondary">Clear</a>{% endif %}
-      <span class="scr-toolbar-count">{{ page.paginator.count }} message{{ page.paginator.count|pluralize }}</span>
+      <button type="submit" class="scr-btn">Search</button>
+      {% if filtered %}<a href="?tab={{ tab }}" class="scr-btn-secondary">Clear</a>{% endif %}
+      {% if can_approve and tab == "pending" %}
+      <button type="button" class="scr-btn-primary scr-erp-bulk" data-erp-bulk disabled>Approve selected <span data-erp-bulk-count></span></button>
+      {% endif %}
+      <span class="scr-toolbar-count">{{ page.paginator.count }} record{{ page.paginator.count|pluralize }}</span>
     </form>
 
     <div class="scr-table-scroll scr-sb">
-      <table>
+      <table class="scr-erp-table">
         <thead>
           <tr>
-            <th>Message</th>
-            <th>Received</th>
-            <th>Record type</th>
-            <th>ERPNext name</th>
-            <th>Action</th>
+            {% if can_approve and tab == "pending" %}<th class="scr-rel-check"><input type="checkbox" class="scr-check" data-erp-check-all aria-label="Select every record shown that can be approved" /></th>{% endif %}
+            <th>Record</th>
+            <th>Key details</th>
+            <th>Change</th>
             <th>Modified in ERPNext</th>
-            <th>Problems</th>
+            <th>Status</th>
           </tr>
         </thead>
         <tbody>
           {% for m in rows %}
           <tr class="scr-mon-row" data-scr-href="{% url 'integrations-erpnext-message' m.pk %}">
-            <td><a class="scr-code" href="{% url 'integrations-erpnext-message' m.pk %}">#{{ m.pk }}</a></td>
-            <td><a class="scr-mon-time" href="{% url 'integrations-erpnext-message' m.pk %}">{{ m.received_at|date:"d M Y" }}<span>{{ m.received_at|date:"H:i:s" }}</span></a></td>
-            <td class="scr-state">{{ m.doctype|default:"—" }}</td>
-            <td><div class="scr-contact">{{ m.erp_name|default:"—" }}</div></td>
-            <td>{% if m.action %}<span class="scr-badge scr-badge-{{ m.badge }}"><i></i>{{ m.action|capfirst }}</span>{% else %}<span class="scr-state">—</span>{% endif %}</td>
-            <td class="scr-state">{{ m.erp_modified|default:"—" }}</td>
-            <td>{% if m.problems %}<span class="scr-badge scr-badge-pending"><i></i>{{ m.problems|length }} problem{{ m.problems|length|pluralize }}</span>{% else %}<span class="scr-state">—</span>{% endif %}</td>
+            {% if can_approve and tab == "pending" %}
+            <td class="scr-rel-check">{% if m.status == "pending" and not m.needs_input %}<input type="checkbox" class="scr-check" value="{{ m.pk }}" data-erp-check aria-label="Select {{ m.title }}" />{% endif %}</td>
+            {% endif %}
+            <td>
+              <a class="scr-erp-title" href="{% url 'integrations-erpnext-message' m.pk %}">{{ m.title }}</a>
+              {% if m.earlier %}<span class="scr-erp-earlier">+{{ m.earlier }} earlier</span>{% endif %}
+            </td>
+            <td class="scr-state">{% for item in m.summary %}<span class="scr-erp-detail">{{ item }}</span>{% empty %}—{% endfor %}</td>
+            <td><span class="scr-badge scr-badge-{{ m.badge }}"><i></i>{{ m.change }}</span></td>
+            <td class="scr-state">{% if m.erp_modified_at %}{{ m.erp_modified_at|date:"d M Y, H:i" }}{% else %}{{ m.received_at|date:"d M Y, H:i" }}{% endif %}</td>
+            <td>
+              <span class="scr-badge scr-badge-{{ m.status_badge }}"><i></i>{% if m.needs_input and m.status == "pending" %}Needs input{% else %}{{ m.get_status_display }}{% endif %}</span>
+              {% if m.status == "waiting" and m.waiting_on %}<div class="scr-erp-why">Waiting for {{ m.waiting_on }}</div>{% elif m.problem_list %}<div class="scr-erp-why">{{ m.problem_list|first|truncatechars:80 }}</div>{% endif %}
+            </td>
           </tr>
           {% empty %}
-          <tr><td colspan="7" style="padding:0"><div class="scr-empty"><div><div class="scr-empty-title">{% if filtered %}No messages match{% else %}Nothing received yet{% endif %}</div><p class="scr-empty-sub">{% if filtered %}Change or clear the filters.{% else %}Messages appear here as ERPNext sends them.{% endif %}</p></div></div></td></tr>
+          <tr><td colspan="6" style="padding:0"><div class="scr-empty"><div><div class="scr-empty-title">{% if filtered %}No records match{% elif tab == "pending" %}Nothing to approve{% else %}Nothing here{% endif %}</div><p class="scr-empty-sub">{% if filtered %}Change or clear the search.{% elif tab == "pending" %}New records from ERPNext appear here, ready to approve.{% else %}Records move here as they are decided.{% endif %}</p></div></div></td></tr>
           {% endfor %}
         </tbody>
       </table>

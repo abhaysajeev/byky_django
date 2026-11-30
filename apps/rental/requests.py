@@ -34,6 +34,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.discount.models import CardDiscountClaim, ClaimStatus
+from apps.fleet import transfers
 from apps.notifications import services as notifications
 from apps.notifications.models import Action
 from apps.photos import services as photo_services
@@ -521,7 +522,10 @@ def cancel_order(order, cancel, user, now):
 
     order.status, order.cancelled_at, order.modified_by = OrderStatus.CANCELLED, now, user
     order.save(update_fields=["status", "cancelled_at", "modified_by", "modified_on"])
-    order.items.filter(status=OrderItemStatus.ACTIVE).update(status=OrderItemStatus.CANCELLED, modified_on=now)
+    running = order.items.filter(status=OrderItemStatus.ACTIVE)
+    released = list(running.values_list("vehicle_id", flat=True))
+    running.update(status=OrderItemStatus.CANCELLED, modified_on=now)
+    transfers.release_after_commit(released)
     waiting = order.requests.filter(status=OrderRequestStatus.PENDING).exclude(pk=cancel.pk)
     closing = list(waiting.select_related("branch"))
     waiting.update(status=OrderRequestStatus.CLOSED, closed_at=now, modified_on=now)

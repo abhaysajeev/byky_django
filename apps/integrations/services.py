@@ -159,4 +159,8 @@ def receive(slug, raw, *, token, source_ip, user_agent):
             )
     except IntegrityError:          # the same event_id arriving twice at once
         return ErpnextMessage.objects.get(event_id=event_id), False
+    # Step 2: work out what approving it would do, after the reply (never in it).
+    from apps.integrations import pipeline
+
+    transaction.on_commit(lambda: pipeline.queue_prepare(message.pk))
     return message, True

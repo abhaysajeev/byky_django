@@ -27,48 +27,96 @@ def detail(m):
     return f"/integrations/erpnext/inbox/{m.pk}/"
 
 
-def test_the_inbox_lists_what_erpnext_sent(admin):  # noqa: F811
+def test_the_inbox_lists_one_row_per_record_with_readable_titles(admin):  # noqa: F811
     message(1)
-    message(2, slug="vehicle", doctype="Serial No", erp_name="BE314", action="update",
-            problems=["data is missing"])
+    message(2, slug="vehicle", doctype="Serial No", erp_name="BE314", action="update")
+    message(3, received_at=timezone.now() + timezone.timedelta(minutes=1))  # CREEK PARK 3: its own record
+    message(4, erp_name="CREEK PARK 1", received_at=timezone.now() + timezone.timedelta(minutes=2))
 
     body = admin.get(LIST).content.decode()
 
-    assert "CREEK PARK 1" in body and "BE314" in body and "2 messages" in body
-    assert "1 problem" in body and "Update" in body
+    assert "Branch · CREEK PARK 1" in body and "Vehicle · BE314" in body
+    assert "3 records" in body and "+1 earlier" in body          # CREEK PARK 1 sent twice: one row
+    assert "To approve" in body and "Older / replaced" in body
+    assert 'class="scr-erp-chip' in body and "Vehicle <span>1</span>" in body
 
 
 @pytest.mark.parametrize("query,shown,hidden", [
     ("doctype=Serial+No", "BE314", "CREEK PARK 1"),
-    ("action=update", "BE314", "CREEK PARK 1"),
-    ("problems=yes", "BE314", "CREEK PARK 1"),
-    ("problems=no", "CREEK PARK 1", "BE314"),
     ("q=be31", "BE314", "CREEK PARK 1"),
+    ("tab=rejected", None, "CREEK PARK 1"),
 ])
 def test_the_inbox_filters(admin, query, shown, hidden):  # noqa: F811
     message(1)
-    message(2, slug="vehicle", doctype="Serial No", erp_name="BE314", action="update",
-            problems=["data is missing"])
+    message(2, slug="vehicle", doctype="Serial No", erp_name="BE314", action="update")
 
     body = admin.get(f"{LIST}?{query}").content.decode()
 
-    assert shown in body and hidden not in body
+    assert (shown is None or shown in body) and hidden not in body
 
 
-def test_a_message_opens_with_its_fields_and_body(admin):  # noqa: F811
+def test_a_message_opens_organised_with_technical_details_folded(admin):  # noqa: F811
     m = message(1)
 
     body = admin.get(detail(m)).content.decode()
 
-    assert "CREEK PARK 1" in body and "branch_code" in body and "CP1" in body
-    assert "evt-1" in body and "Whole message as received" in body
-    assert '{&quot;lat&quot;: 25.2}' in body                 # a nested value shown as JSON
+    assert "Branch · CREEK PARK 1" in body and "What will change in RMS" in body and "From ERPNext" in body
+    assert "History of this record" in body and "evt-1" in body and "Whole message as received" in body
 
 
 def test_an_unreadable_message_shows_its_raw_body(admin):  # noqa: F811
     m = message(1, payload=None, raw_body="not json at all", erp_name="", problems=["body is not valid JSON"])
     body = admin.get(detail(m)).content.decode()
     assert "not json at all" in body and "body is not valid JSON" in body
+
+
+def _prepared_brand():
+    import json
+    import uuid
+
+    from apps.integrations import pipeline, services
+
+    raw = json.dumps({"event_id": str(uuid.uuid4()), "doctype": "Brand", "name": "BERG", "action": "create",
+                      "modified": "2026-11-30 10:00:00", "company": "", "data": {"name": "BERG", "brand": "Berg"}})
+    m, _ = services.receive("brand", raw.encode(), token=None, source_ip=None, user_agent="")
+    return pipeline.prepare(m.pk)
+
+
+def test_approve_from_the_page_writes_to_rms(admin):  # noqa: F811
+    from apps.fleet.models import Brand
+
+    m = _prepared_brand()
+    body = admin.get(detail(m)).content.decode()
+    assert "data-erp-approve" in body and "Brand code" in body
+
+    reply = admin.post(f"{detail(m)}approve/", data="{}", content_type="application/json").json()
+
+    assert reply["ok"] and Brand.objects.filter(brand_code="BERG").exists()
+
+
+def test_reject_and_bulk_from_the_screens(admin):  # noqa: F811
+    from apps.fleet.models import Brand
+
+    m = _prepared_brand()
+    refused = admin.post(f"{detail(m)}reject/", data='{"note": ""}', content_type="application/json")
+    assert refused.status_code == 409
+    assert admin.post(f"{detail(m)}reject/", data='{"note": "Test"}', content_type="application/json").json()["ok"]
+
+    m2 = _prepared_brand()
+    ErpnextMessage.objects.filter(pk=m2.pk).update(erp_name="BERG2")
+    from apps.integrations import pipeline
+    ErpnextMessage.objects.filter(pk=m2.pk).update(status="received")
+    pipeline.prepare(m2.pk)
+    reply = admin.post(f"{LIST}approve/", data=f'{{"ids": [{m2.pk}]}}', content_type="application/json").json()
+    assert reply["ok"] and reply["result"]["approved"] == [m2.pk] and Brand.objects.count() == 1
+
+
+def test_deciding_needs_approve(admin):  # noqa: F811
+    m = _prepared_brand()
+    RolePermission.objects.filter(role=admin.role, page__code="integrations.erpnext_inbox").update(can_approve=False)
+    assert "data-erp-approve" not in admin.get(detail(m)).content.decode()
+    assert admin.post(f"{detail(m)}approve/", data="{}", content_type="application/json").status_code == 403
+    assert admin.post(f"{LIST}approve/", data=f'{{"ids": [{m.pk}]}}', content_type="application/json").status_code == 403
 
 
 def test_an_unknown_message_is_not_found(admin):  # noqa: F811

@@ -27,6 +27,8 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.fleet.models import (
+    SERVICE_WAITING_ON_ERPNEXT,
+    ServiceErpState,
     SERVICE_OPEN,
     Asset,
     AssetType,
@@ -214,16 +216,51 @@ def _decide(user, request_id, company_ids, channel, note, status):
 
 def approve(user, request_id, company_ids, channel, note=""):
     """The fault is confirmed: under maintenance until it is put back in
-    service on the web. A vehicle's request also goes to ERPNext as a Service
-    Request (sample, 26 Nov 2026) -- never blocking the approval."""
+    service on the web. A Needs Warehouse Service request on a vehicle also goes
+    to ERPNext as a Service Request (owner, 30 Nov 2026); Back in service then
+    waits for ERPNext's answer. Queuing it never blocks the approval."""
     req = _decide(user, request_id, company_ids, channel, note, ServiceRequestStatus.APPROVED)
-    if req.vehicle_id:
-        try:
-            from apps.integrations import outbound
+    if req.vehicle_id and req.needs_warehouse_service:
+        send_to_erpnext(req)
+    return req
 
-            outbound.queue_service_request(req)
-        except Exception:                                 # noqa: BLE001 -- ERPNext must never block it
-            log.exception("ERPNext service request not queued for %s", req.request_no)
+
+def send_to_erpnext(req):
+    """Queue the ERPNext Service Request (or send the stored one again)."""
+    from apps.integrations import outbound
+    from apps.integrations.models import ErpnextOutbound
+
+    try:
+        with transaction.atomic():
+            ServiceRequest.objects.filter(pk=req.pk).update(erp_state=ServiceErpState.QUEUED, erp_note="")
+            row = ErpnextOutbound.objects.filter(ref=f"RMS-{req.request_no}").first()
+            if row is None:
+                outbound.queue_service_request(req)
+            else:
+                outbound.resend(row)
+        req.erp_state, req.erp_note = ServiceErpState.QUEUED, ""
+    except Exception:                                     # noqa: BLE001 -- ERPNext must never block it
+        log.exception("ERPNext service request not queued for %s", req.request_no)
+    return req
+
+
+def retry_erpnext(user, request_id, company_ids):
+    """Retry send (web): only while ERPNext has not got it."""
+    req = ServiceRequest.objects.filter(pk=request_id, company_id__in=company_ids).first()
+    if req is None:
+        raise ServiceRefused("unknown_request", "No service request with that id.", 404)
+    if req.status != ServiceRequestStatus.APPROVED or req.erp_state not in (ServiceErpState.FAILED,
+                                                                              ServiceErpState.QUEUED):
+        raise ServiceRefused("not_retryable", "Only a request ERPNext has not received can be sent again.")
+    return send_to_erpnext(req)
+
+
+def erpnext_answered(req, action, note, at):
+    """ERPNext's callback: serviced, or closed (e.g. no fault found). The
+    request stays approved; Back in service is now the acknowledgement."""
+    state = ServiceErpState.SERVICED if action == "serviced" else ServiceErpState.CLOSED
+    ServiceRequest.objects.filter(pk=req.pk).update(erp_state=state, erp_note=(note or "")[:500], erp_at=at)
+    req.erp_state, req.erp_note, req.erp_at = state, (note or "")[:500], at
     return req
 
 
@@ -241,6 +278,10 @@ def complete(user, request_id, company_ids, note):
         req = _locked(request_id, company_ids)
         if req.status != ServiceRequestStatus.APPROVED:
             raise ServiceRefused("request_not_approved", "Only an approved request can go back in service.")
+        if req.erp_state in SERVICE_WAITING_ON_ERPNEXT:
+            raise ServiceRefused("waiting_for_erpnext",
+                                 "Waiting for ERPNext: it goes back in service once ERPNext reports it serviced "
+                                 "or closed.")
         req.status, req.completed_by, req.completed_at = ServiceRequestStatus.COMPLETED, user, timezone.now()
         req.completion_note, req.modified_by = note, user
         req.save()

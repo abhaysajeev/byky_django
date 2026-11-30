@@ -363,6 +363,10 @@ ERPNEXT_MAX_BODY = 256 * 1024           # bytes; larger bodies are answered 413
 ERPNEXT_BASE_URL = os.environ.get("ERPNEXT_BASE_URL", "").rstrip("/")
 ERPNEXT_API_KEY = os.environ.get("ERPNEXT_API_KEY", "")
 ERPNEXT_API_SECRET = os.environ.get("ERPNEXT_API_SECRET", "")
+# Frappe keeps `modified` as the ERPNext server's local time, with no zone in
+# it; this is that zone (to confirm with the ERPNext developer). Used to order
+# messages for one record (design §20).
+ERPNEXT_TIMEZONE = os.environ.get("ERPNEXT_TIMEZONE", "Asia/Dubai")
 
 # -- Parked sync calls (apps/sync) --------------------------------------------------
 # Resolved and dismissed issues are deleted this long after they were finished,
@@ -440,6 +444,11 @@ CELERY_BEAT_SCHEDULE = {
     # Duty ended, still punched in: one push, 15 minutes after the rostered shift end.
     "crew-punch-out-reminders": {"task": "apps.crew.tasks.punch_out_reminders_due",
                                  "schedule": crontab(minute="*/5")},
+    # ERPNext messages not yet prepared (broker down), and waiting / problem ones
+    # whose parents may have arrived since (design §20).
+    "fleet-transfer-release-sweep": {"task": "apps.fleet.tasks.transfer_sweep", "schedule": crontab(minute="*/5")},
+    "integrations-prepare-sweep": {"task": "apps.integrations.tasks.prepare_sweep",
+                                   "schedule": crontab(minute="*/5")},
 }
 
 # -- Push notifications (apps/notifications) ---------------------------------------------
