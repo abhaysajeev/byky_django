@@ -264,13 +264,15 @@ class PackageListView(PackageScreenView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         user = self.request.user
-        packages = recent_first(packages_for(user)).select_related("company", "branch", "location")
+        packages = (recent_first(packages_for(user)).select_related("company", "location")
+                    .prefetch_related("branches"))
         today_of = {}
         rows = []
         for package in packages:
             today = today_of.setdefault(package.company_id, business_date_for(package.company))
             if package.level == PackageLevel.BRANCH:
-                scope = package.branch.name if package.branch else ""
+                names = sorted(b.name for b in package.branches.all())
+                scope = ", ".join(names[:2]) + (f" +{len(names) - 2}" if len(names) > 2 else "")
             elif package.level == PackageLevel.LOCATION:
                 scope = package.location.name if package.location else ""
             else:
@@ -313,12 +315,13 @@ def _band(package):
 def _package_blank(user):
     return {
         "pk": None, "company": user.company_id, "package_code": "", "package_name": "",
-        "level": PackageLevel.COMPANY, "branch": None, "location": None,
+        "level": PackageLevel.COMPANY, "branches": [], "location": None,
         "valid_from": "", "valid_to": "", "promotion_for": "",
         "lower_value": "", "upper_value": "", "promotion_type": "",
-        "time_slab_applicable": False, "free_item_selectable": False, "free_item_selectable_note": "",
-        "free_or_package_price": "free", "is_active": True,
-        "items": [], "free_items": [], "time_slabs": [],
+        "include_regular_discounts": False, "all_items_mandatory": False,
+        "time_slab_applicable": False, "free_item_selectable": False, "free_items_selectable_count": None,
+        "is_active": True,
+        "items": [], "selectable_items": [], "time_slabs": [],
     }
 
 
@@ -343,16 +346,15 @@ class PackageFormView(PackageScreenView):
         initial = package_payload.serialise(package) if package else _package_blank(user)
         can_save = context["perm"]["update" if package else "create"]
 
-        linked_branch = package.branch_id if package else None
+        linked_branches = {b.pk for b in package.branches.all()} if package else set()
         linked_location = package.location_id if package else None
         linked_types = set()
         if package:
             linked_types |= {row.vehicle_type_id for row in package.items.all()}
-            linked_types |= {row.vehicle_type_id for row in package.free_items.all()}
-            linked_types |= {row.vehicle_type_id for row in package.time_slabs.all()}
+            linked_types |= {row.vehicle_type_id for row in package.selectable_items.all()}
         vehicle_types = (vehicle_types_for(user).select_related("category")
                          .filter(Q(is_active=True) | Q(pk__in=linked_types)).order_by("vehicle_type_name"))
-        branches = (branches_for(user).filter(Q(is_active=True) | Q(pk=linked_branch)).order_by("name"))
+        branches = (branches_for(user).filter(Q(is_active=True) | Q(pk__in=linked_branches)).order_by("name"))
         locations = (locations_for(user).filter(Q(is_active=True) | Q(pk=linked_location)).order_by("name"))
         options = {
             "vehicle_types": [

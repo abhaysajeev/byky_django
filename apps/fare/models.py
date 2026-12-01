@@ -302,11 +302,6 @@ class PromotionType(models.TextChoices):
     PACKAGE_PRICE = "package_price", "Package Price"
 
 
-class FreeOrPackagePrice(models.TextChoices):
-    FREE = "free", "Free"
-    PACKAGE_PRICE = "package_price", "Package Price"
-
-
 class SlabDateMode(models.TextChoices):
     ALL_DATES = "all_dates", "All Dates"
     SPECIFIC_DATE = "specific_date", "Specific Date"
@@ -331,16 +326,26 @@ class Package(ApprovalMixin, TimeStampedModel):
     Not to be confused with a fare's *package time* -- the plain
     package_minutes number on Fare and on this model's rows, which a package
     only refers to (it never re-prices one; the time must already exist in
-    Fare Entry)."""
+    Fare Entry).
+
+    Redesigned with the owner, 1 Dec 2026:
+    - Branch Wise covers one or more branches (`branches`);
+    - free items are Promotion Item rows flagged `is_free` (Quantity only),
+      their value the free quantity; `all_items_mandatory` = given only when
+      the rental has every non-free item;
+    - Free Item Selectable is a separate list (`selectable_items`, Quantity
+      only) the customer picks up to `free_items_selectable_count` rows of;
+    - time slabs only say *when* the package works (no value of their own).
+    """
 
     company = models.ForeignKey("company.Company", on_delete=models.PROTECT, related_name="packages")
     package_code = models.CharField("Package Code", max_length=30)
     package_name = models.CharField("Package Name", max_length=100)
 
     level = models.CharField("Package Level", max_length=10, choices=PackageLevel.choices, default=PackageLevel.COMPANY)
-    branch = models.ForeignKey(
-        "company.Branch", on_delete=models.PROTECT, null=True, blank=True, related_name="packages",
-    )
+    # Branch Wise: one or more branches (at least one -- package_services checks).
+    branches = models.ManyToManyField("company.Branch", blank=True, related_name="packages",
+                                      db_table="package_branch")
     location = models.ForeignKey(
         "company.Location", on_delete=models.PROTECT, null=True, blank=True, related_name="packages",
     )
@@ -353,23 +358,14 @@ class Package(ApprovalMixin, TimeStampedModel):
 
     promotion_type = models.CharField("Promotion Type", max_length=15, choices=PromotionType.choices)
 
-    # Number of Promotion Items / Number of Free Items are deliberately not
-    # fields here -- they are how many rows to render, and the rows
-    # themselves (below) are the real data. Persisting a count alongside the
-    # rows it describes is the "derive from the child table" rule this
-    # project already applies elsewhere.
+    # Free rows (PackageItem.is_free) are given only when the rental has every
+    # non-free promotion item (owner, 1 Dec 2026). Quantity packages only.
+    all_items_mandatory = models.BooleanField("All Promotion Items Mandatory", default=False)
     time_slab_applicable = models.BooleanField("Time Slab Applicable", default=False)
     free_item_selectable = models.BooleanField("Free Item Selectable", default=False)
-    # The free-text box the mockup shows beside Free Item Selectable when on.
-    # Its purpose is undefined (business-logic.md Q15) -- stored as typed,
-    # no behaviour attached to it.
-    free_item_selectable_note = models.CharField(max_length=255, blank=True)
-    # One scheme-wide mode, not per-row: the mockup states this "applies to
-    # the Free Promotion Items value field", reused for the common time
-    # slabs' value column too.
-    free_or_package_price = models.CharField(
-        "Free / Package Price", max_length=15, choices=FreeOrPackagePrice.choices, default=FreeOrPackagePrice.FREE,
-    )
+    # How many rows of `selectable_items` the customer may choose -- up to N.
+    free_items_selectable_count = models.PositiveSmallIntegerField("No. of Free Items Selectable",
+                                                                   null=True, blank=True)
     # Owner, 26 Nov 2026: whether card and manager discounts may be added to a
     # rental under this package. Default off. Data only, sent in the package
     # download; the tablet decides.
@@ -382,14 +378,17 @@ class Package(ApprovalMixin, TimeStampedModel):
             UniqueConstraint(fields=["company", "package_code"], name="uniq_package_code_per_company"),
             CheckConstraint(condition=Q(valid_to__gte=F("valid_from")), name="package_valid_dates"),
             CheckConstraint(condition=Q(upper_value__gte=F("lower_value")), name="package_value_band"),
-            # Exactly the FK matching the chosen level -- the other stays null.
+            # The location only for Location Wise (branches are a list, checked on save).
             CheckConstraint(
-                condition=(
-                    Q(level=PackageLevel.COMPANY, branch__isnull=True, location__isnull=True)
-                    | Q(level=PackageLevel.BRANCH, branch__isnull=False, location__isnull=True)
-                    | Q(level=PackageLevel.LOCATION, branch__isnull=True, location__isnull=False)
-                ),
-                name="package_scope_matches_level",
+                condition=Q(level=PackageLevel.LOCATION, location__isnull=False)
+                | (~Q(level=PackageLevel.LOCATION) & Q(location__isnull=True)),
+                name="package_location_matches_level",
+            ),
+            CheckConstraint(
+                condition=Q(free_item_selectable=False, free_items_selectable_count__isnull=True)
+                | Q(free_item_selectable=True, free_items_selectable_count__isnull=False,
+                    free_items_selectable_count__gte=1),
+                name="package_selectable_count",
             ),
         ]
 
@@ -398,22 +397,21 @@ class Package(ApprovalMixin, TimeStampedModel):
 
 
 class PackageItem(models.Model):
-    """One Promotion Item: a vehicle type + package this package applies to.
-    Plain child row, same shape as FareRule/FareSeason -- no audit fields of
-    its own (PricedModel doesn't carry them either); the parent Package's own
-    audit trail covers it, and every save rewrites every child row wholesale
-    (package_services.save_package), so per-row history isn't meaningful.
+    """One Promotion Item: a vehicle type + package time this package applies
+    to. Plain child row; every save rewrites the rows wholesale
+    (package_services.save_package).
 
-    value is null when the package's promotion_type is Quantity (the mockup
-    hides the value column entirely for that type); otherwise it's a
-    discount amount, a percentage, or a package price depending on
-    promotion_type -- label/meaning only, same number either way.
-    """
+    is_free (Quantity packages only): the row is given free with the others;
+    `value` is then the free quantity (a whole number, 1 or more). Otherwise
+    `value` is null for Quantity, or the discount amount / percentage /
+    package price for the other promotion types. A vehicle type + package
+    time may appear as both a paid and a free row."""
 
     package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="items")
     vehicle_type = models.ForeignKey("fleet.VehicleType", on_delete=models.PROTECT, related_name="package_items")
     package_minutes = models.PositiveSmallIntegerField()
     value = models.DecimalField(max_digits=13, decimal_places=3, null=True, blank=True)
+    is_free = models.BooleanField(default=False)
 
     class Meta:
         db_table = "package_item"
@@ -421,43 +419,39 @@ class PackageItem(models.Model):
             CheckConstraint(condition=Q(package_minutes__gt=0, package_minutes__lte=MAX_MINUTES),
                              name="package_item_package_range"),
             CheckConstraint(condition=Q(value__isnull=True) | Q(value__gte=0), name="package_item_value_not_negative"),
+            CheckConstraint(condition=Q(is_free=False) | Q(value__isnull=False, value__gte=1),
+                            name="package_item_free_has_quantity"),
         ]
 
     def __str__(self):
-        return f"{self.vehicle_type} · {self.package_minutes} min"
+        return f"{self.vehicle_type} · {self.package_minutes} min{' (free)' if self.is_free else ''}"
 
 
-class PackageFreeItem(models.Model):
-    """One Free Promotion Item: only relevant when the package's promotion_type
-    is Quantity. Independent of PackageItem -- its own vehicle type, package
-    and count, a buy-this-get-that. value is a whole free quantity when
-    Package.free_or_package_price is Free, or a package price (AED) when it's
-    Package Price -- meaning follows the parent's single scheme-wide mode."""
+class PackageSelectableItem(models.Model):
+    """One row of the Free Item Selectable list (Quantity packages only): at
+    billing the customer picks up to Package.free_items_selectable_count of
+    these rows. Vehicle type + package time only -- no quantity, no value."""
 
-    package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="free_items")
-    vehicle_type = models.ForeignKey("fleet.VehicleType", on_delete=models.PROTECT, related_name="package_free_items")
+    package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="selectable_items")
+    vehicle_type = models.ForeignKey("fleet.VehicleType", on_delete=models.PROTECT,
+                                     related_name="package_selectable_items")
     package_minutes = models.PositiveSmallIntegerField()
-    value = models.DecimalField(max_digits=13, decimal_places=3)
 
     class Meta:
-        db_table = "package_free_item"
+        db_table = "package_selectable_item"
         constraints = [
             CheckConstraint(condition=Q(package_minutes__gt=0, package_minutes__lte=MAX_MINUTES),
-                             name="package_free_item_package_range"),
-            CheckConstraint(condition=Q(value__gte=0), name="package_free_item_value_not_negative"),
+                             name="package_selectable_package_range"),
         ]
 
     def __str__(self):
         return f"{self.vehicle_type} · {self.package_minutes} min"
 
 
-class PackageFreeItemTimeSlab(models.Model):
-    """One row of the package's common 'Free Item Time Slabs' -- shared across
-    the whole package, not per Promotion Item (the mockup is explicit: "time
-    slab is COMMON FOR THE WHOLE SCHEME"). Only relevant when
-    Package.time_slab_applicable is set. Day is a single choice here, unlike
-    FareRule.weekdays' multi-select array -- the mockup's Common Time Slab
-    grid has one Day dropdown per row, not a multi-day picker."""
+class PackageTimeSlab(models.Model):
+    """One Time Slab: *when* the package works (owner, 1 Dec 2026 -- option A:
+    the slab has no value of its own; the Promotion Items price it). Common to
+    the whole package. Only relevant when Package.time_slab_applicable is set."""
 
     package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="time_slabs")
     date_mode = models.CharField(max_length=15, choices=SlabDateMode.choices, default=SlabDateMode.ALL_DATES)
@@ -465,23 +459,17 @@ class PackageFreeItemTimeSlab(models.Model):
     day = models.CharField(max_length=10, choices=SlabDay.choices, default=SlabDay.ALL_DAYS)
     from_time = models.TimeField()
     to_time = models.TimeField()
-    vehicle_type = models.ForeignKey("fleet.VehicleType", on_delete=models.PROTECT, related_name="package_time_slabs")
-    package_minutes = models.PositiveSmallIntegerField()
-    value = models.DecimalField(max_digits=13, decimal_places=3)
 
     class Meta:
-        db_table = "package_free_item_time_slab"
+        db_table = "package_time_slab"
         constraints = [
-            CheckConstraint(condition=Q(to_time__gt=F("from_time")), name="package_slab_time_order"),
+            CheckConstraint(condition=Q(to_time__gt=F("from_time")), name="package_time_slab_order"),
             CheckConstraint(
                 condition=Q(date_mode=SlabDateMode.ALL_DATES, specific_date__isnull=True)
                 | Q(date_mode=SlabDateMode.SPECIFIC_DATE, specific_date__isnull=False),
-                name="package_slab_date_matches_mode",
+                name="package_time_slab_date_matches_mode",
             ),
-            CheckConstraint(condition=Q(package_minutes__gt=0, package_minutes__lte=MAX_MINUTES),
-                             name="package_slab_package_range"),
-            CheckConstraint(condition=Q(value__gte=0), name="package_slab_value_not_negative"),
         ]
 
     def __str__(self):
-        return f"{self.vehicle_type} · {self.from_time}-{self.to_time}"
+        return f"{self.day} {self.from_time}-{self.to_time}"

@@ -1,9 +1,10 @@
 """The database's own guard on the package tables: dates ordered, the value
-band ordered, the scope FK matching the chosen level, and code uniqueness.
+band ordered, the location matching the chosen level, the selectable count,
+free rows with a quantity, slab times, and code uniqueness.
 
 No overlap/crossing constraints here, unlike Fare -- see the note at the top
 of the Package models in apps/fare/models.py for why this pass doesn't need
-one.
+one. Branch Wise's "at least one branch" is checked on save (a list).
 """
 
 from decimal import Decimal
@@ -11,7 +12,7 @@ from decimal import Decimal
 import pytest
 from django.db import IntegrityError, transaction
 
-from apps.fare.models import PackageFreeItem, PackageFreeItemTimeSlab, PackageItem, PackageLevel
+from apps.fare.models import PackageItem, PackageLevel, PackageSelectableItem, PackageTimeSlab
 from apps.fare.tests.conftest import D, make_package
 
 
@@ -37,13 +38,20 @@ def test_package_code_is_unique_per_company(world):
     make_package(world, code="PROMO1", company=world["other"])                       # another company: fine
 
 
-def test_package_scope_must_match_its_level(world):
-    refused(lambda: make_package(world, level=PackageLevel.BRANCH), "package_scope_matches_level")
-    refused(lambda: make_package(world, level=PackageLevel.COMPANY, branch=world["adc1"]),
-            "package_scope_matches_level")
-    refused(lambda: make_package(world, level=PackageLevel.LOCATION), "package_scope_matches_level")
-    make_package(world, code="BR1", level=PackageLevel.BRANCH, branch=world["adc1"])
+def test_the_location_matches_the_level(world):
+    refused(lambda: make_package(world, level=PackageLevel.LOCATION), "package_location_matches_level")
+    refused(lambda: make_package(world, level=PackageLevel.COMPANY, location=world["location"]),
+            "package_location_matches_level")
     make_package(world, code="LOC1", level=PackageLevel.LOCATION, location=world["location"])
+    branch_wise = make_package(world, code="BR1", level=PackageLevel.BRANCH,
+                               branches=[world["adc1"], world["adc2"]])
+    assert branch_wise.branches.count() == 2
+
+
+def test_free_item_selectable_needs_a_count(world):
+    refused(lambda: make_package(world, free_item_selectable=True), "package_selectable_count")
+    refused(lambda: make_package(world, free_items_selectable_count=2), "package_selectable_count")
+    make_package(world, free_item_selectable=True, free_items_selectable_count=1)
 
 
 # -- package_item ----------------------------------------------------------------------
@@ -56,49 +64,50 @@ def test_package_item_package_and_value(world):
     refused(lambda: PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=1441),
             "package_item_package_range")
     refused(lambda: PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30,
-                                             value=Decimal("-1")), "package_item_value_not_negative")
+                                               value=Decimal("-1")), "package_item_value_not_negative")
     PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30)   # value null: fine
 
 
+def test_a_free_row_has_a_quantity_of_one_or_more(world):
+    package = make_package(world)
+    refused(lambda: PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30,
+                                               is_free=True), "package_item_free_has_quantity")
+    refused(lambda: PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30,
+                                               is_free=True, value=Decimal("0")), "package_item_free_has_quantity")
+    PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30,
+                               is_free=True, value=Decimal("1"))
+
+
 def test_deleting_a_package_takes_its_rows_with_it(world):
-    package = make_package(world)
+    package = make_package(world, branches=[world["adc1"]])
     PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30)
-    PackageFreeItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30, value=Decimal("1"))
-    PackageFreeItemTimeSlab.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30,
-                                         from_time="10:00", to_time="12:00", value=Decimal("1"))
+    PackageSelectableItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30)
+    PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00")
     package.delete()
-    assert not PackageItem.objects.exists() and not PackageFreeItem.objects.exists() \
-        and not PackageFreeItemTimeSlab.objects.exists()
+    assert not PackageItem.objects.exists() and not PackageSelectableItem.objects.exists() \
+        and not PackageTimeSlab.objects.exists()
 
 
-# -- package_free_item -------------------------------------------------------------------
+# -- package_selectable_item ---------------------------------------------------------------
 
 
-def test_package_free_item_package_and_value(world):
+def test_package_selectable_item_package_range(world):
     package = make_package(world)
-    refused(lambda: PackageFreeItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=0,
-                                                 value=Decimal("1")), "package_free_item_package_range")
-    refused(lambda: PackageFreeItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=30,
-                                                 value=Decimal("-1")), "package_free_item_value_not_negative")
+    refused(lambda: PackageSelectableItem.objects.create(package=package, vehicle_type=world["monaco"],
+                                                         package_minutes=0), "package_selectable_package_range")
 
 
-# -- package_free_item_time_slab ----------------------------------------------------------
+# -- package_time_slab -------------------------------------------------------------------
 
 
 def test_package_slab_time_and_date_mode(world):
     package = make_package(world)
-    refused(lambda: PackageFreeItemTimeSlab.objects.create(
-        package=package, vehicle_type=world["monaco"], package_minutes=30, from_time="12:00", to_time="12:00",
-        value=Decimal("1")), "package_slab_time_order")
-    refused(lambda: PackageFreeItemTimeSlab.objects.create(
-        package=package, vehicle_type=world["monaco"], package_minutes=30, from_time="10:00", to_time="12:00",
-        value=Decimal("-1")), "package_slab_value_not_negative")
-    refused(lambda: PackageFreeItemTimeSlab.objects.create(
-        package=package, vehicle_type=world["monaco"], package_minutes=30, from_time="10:00", to_time="12:00",
-        value=Decimal("1"), date_mode="specific_date"), "package_slab_date_matches_mode")
-    refused(lambda: PackageFreeItemTimeSlab.objects.create(
-        package=package, vehicle_type=world["monaco"], package_minutes=30, from_time="10:00", to_time="12:00",
-        value=Decimal("1"), date_mode="all_dates", specific_date=D(2026, 4, 1)), "package_slab_date_matches_mode")
-    PackageFreeItemTimeSlab.objects.create(
-        package=package, vehicle_type=world["monaco"], package_minutes=30, from_time="10:00", to_time="12:00",
-        value=Decimal("1"), date_mode="specific_date", specific_date=D(2026, 4, 1))
+    refused(lambda: PackageTimeSlab.objects.create(package=package, from_time="12:00", to_time="12:00"),
+            "package_time_slab_order")
+    refused(lambda: PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00",
+                                                   date_mode="specific_date"), "package_time_slab_date_matches_mode")
+    refused(lambda: PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00",
+                                                   date_mode="all_dates", specific_date=D(2026, 4, 1)),
+            "package_time_slab_date_matches_mode")
+    PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00",
+                                   date_mode="specific_date", specific_date=D(2026, 4, 1))

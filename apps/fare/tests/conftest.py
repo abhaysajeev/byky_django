@@ -114,7 +114,8 @@ def make_rule(fare, kind=RuleKind.EVERY_DAY, start=960, end=1200, *, season=None
                                    weekdays=list(weekdays), on_date=on_date, **{**PRICE, **fields})
 
 
-def make_package(world, *, code="PROMO1", **fields):
+def make_package(world, *, code="PROMO1", branches=(), **fields):
+    """A package row; `branches` (Branch Wise) are set after it is created."""
     values = {
         "company": world["company"], "package_code": code, "package_name": "Promo",
         "level": PackageLevel.COMPANY, "valid_from": D(2026, 1, 1), "valid_to": D(2026, 12, 31),
@@ -122,4 +123,7 @@ def make_package(world, *, code="PROMO1", **fields):
         "lower_value": Decimal("1"), "upper_value": Decimal("5"), "promotion_type": PromotionType.QUANTITY,
     }
     values.update(fields)
-    return Package.objects.create(**values)
+    package = Package.objects.create(**values)
+    if branches:
+        package.branches.set(branches)
+    return package
