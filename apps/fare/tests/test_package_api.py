@@ -9,11 +9,10 @@ import pytest
 
 from apps.company.models import Location
 from apps.fare.models import (
-    FreeOrPackagePrice,
-    PackageFreeItem,
-    PackageFreeItemTimeSlab,
     PackageItem,
     PackageLevel,
+    PackageSelectableItem,
+    PackageTimeSlab,
     PromotionFor,
     PromotionType,
     SlabDay,
@@ -49,8 +48,10 @@ def test_only_packages_covering_this_station_that_day(client, world, token):
     elsewhere = Location.objects.create(country=world["adc1"].location.country, state=world["adc1"].location.state,
                                         short_code="FAR", name="Far away")
     make_package(world, code="CO", **APPROVED)
-    make_package(world, code="HERE", level=PackageLevel.BRANCH, branch=world["adc1"], **APPROVED)
-    make_package(world, code="THERE", level=PackageLevel.BRANCH, branch=world["adc2"], **APPROVED)
+    make_package(world, code="HERE", level=PackageLevel.BRANCH, branches=[world["adc1"]], **APPROVED)
+    make_package(world, code="BOTH", level=PackageLevel.BRANCH, branches=[world["adc1"], world["adc2"]],
+                 **APPROVED)                                                # several branches, this one among them
+    make_package(world, code="THERE", level=PackageLevel.BRANCH, branches=[world["adc2"]], **APPROVED)
     make_package(world, code="LOC", level=PackageLevel.LOCATION, location=world["adc1"].location, **APPROVED)
     make_package(world, code="FARLOC", level=PackageLevel.LOCATION, location=elsewhere, **APPROVED)
     make_package(world, code="PAUSED", is_active=False, **APPROVED)
@@ -63,21 +64,20 @@ def test_only_packages_covering_this_station_that_day(client, world, token):
     data = packages(client, token)
 
     # Most specific first: this station's, its location's, then the company's -- by code.
-    assert codes(data) == ["HERE", "LOC", "CO", "TOMORROW"]
+    assert codes(data) == ["BOTH", "HERE", "LOC", "CO", "TOMORROW"]
     assert data["date"] == "2026-09-30"
 
 
 def test_a_package_comes_whole(client, world, token):
     package = make_package(world, code="ADD-ECAR", lower_value=Decimal("1"), upper_value=Decimal("3"),
-                           free_item_selectable=True, free_item_selectable_note="One per bike",
-                           free_or_package_price=FreeOrPackagePrice.PACKAGE_PRICE, time_slab_applicable=True,
-                           **APPROVED)
-    first = item(package, world["monaco"], 45, value=None)
-    PackageFreeItem.objects.create(package=package, vehicle_type=world["berg"], package_minutes=15,
-                                   value=Decimal("20"))
-    slab = PackageFreeItemTimeSlab.objects.create(
-        package=package, day=SlabDay.MONDAY, from_time=datetime.time(10), to_time=datetime.time(13),
-        vehicle_type=world["berg"], package_minutes=15, value=Decimal("20"))
+                           all_items_mandatory=True, free_item_selectable=True, free_items_selectable_count=1,
+                           time_slab_applicable=True, **APPROVED)
+    paid = item(package, world["monaco"], 45, value=None)
+    free = PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=45,
+                                      is_free=True, value=Decimal("2"))
+    pick = PackageSelectableItem.objects.create(package=package, vehicle_type=world["berg"], package_minutes=15)
+    slab = PackageTimeSlab.objects.create(package=package, day=SlabDay.MONDAY, from_time=datetime.time(10),
+                                          to_time=datetime.time(13))
 
     [row] = packages(client, token)["packages"]
 
@@ -87,15 +87,30 @@ def test_a_package_comes_whole(client, world, token):
         "qualifies": {"promotion_for": "quantity", "lower": "1", "upper": "3"},
         "promotion_type": "quantity",
         "include_regular_discounts": False,                                      # the default (26 Nov 2026)
-        "items": [{"item_id": first.pk, "vehicle_type_id": world["monaco"].pk, "package_minutes": 45,
-                   "value": None}],
-        "free_items": {"mode": "package_price", "items": [
-            {"free_item_id": package.free_items.get().pk, "vehicle_type_id": world["berg"].pk,
-             "package_minutes": 15, "value": "20.000"}]},
-        "time_slabs": [{"slab_id": slab.pk, "on_date": None, "weekday": 0, "start": "10:00", "end": "13:00",
-                        "vehicle_type_id": world["berg"].pk, "package_minutes": 15, "value": "20.000"}],
-        "free_item_note": "One per bike",
+        "all_items_mandatory": True,
+        "items": [
+            {"item_id": paid.pk, "vehicle_type_id": world["monaco"].pk, "package_minutes": 45,
+             "value": None, "is_free": False, "free_quantity": None},
+            {"item_id": free.pk, "vehicle_type_id": world["monaco"].pk, "package_minutes": 45,
+             "value": None, "is_free": True, "free_quantity": 2},
+        ],
+        "selectable_free_items": {"choose_up_to": 1, "items": [
+            {"selectable_item_id": pick.pk, "vehicle_type_id": world["berg"].pk, "package_minutes": 15}]},
+        "time_slabs": [{"slab_id": slab.pk, "on_date": None, "weekday": 0, "start": "10:00", "end": "13:00"}],
+        "free_items": None,                                                      # kept for older builds
+        "free_item_note": "",
     }
+
+
+def test_the_selectable_list_is_only_for_quantity(client, world, token):
+    package = make_package(world, code="AMT-SEL", promotion_type=PromotionType.AMOUNT, free_item_selectable=True,
+                           free_items_selectable_count=1, **APPROVED)
+    item(package, world["monaco"], value="5")
+    PackageSelectableItem.objects.create(package=package, vehicle_type=world["berg"], package_minutes=15)
+
+    [row] = packages(client, token)["packages"]
+
+    assert row["selectable_free_items"] is None
 
 
 def test_a_discount_package_and_an_amount_band(client, world, token):
@@ -106,7 +121,7 @@ def test_a_discount_package_and_an_amount_band(client, world, token):
     [row] = packages(client, token)["packages"]
 
     assert row["qualifies"] == {"promotion_for": "amount", "lower": "200.000", "upper": "500.000"}
-    assert (row["items"][0]["value"], row["free_items"], row["time_slabs"]) == ("10.000", None, [])
+    assert (row["items"][0]["value"], row["selectable_free_items"], row["time_slabs"]) == ("10.000", None, [])
 
 
 def test_packages_by_vehicle_type_and_the_filter(client, world, token):
@@ -174,12 +189,12 @@ def test_an_order_may_use_a_live_package(client, world, token, shop):
 
 @pytest.mark.parametrize("fields, words", [
     ({"is_active": False}, "not active"),
-    ({"level": PackageLevel.BRANCH, "branch": "adc2"}, "does not apply at this station"),
+    ({"level": PackageLevel.BRANCH, "branches": "adc2"}, "does not apply at this station"),
     ({"valid_to": D(2026, 10, 1)}, "not in force on 02 Oct 2026"),         # the order starts 2 Oct
 ])
 def test_an_order_cannot_use_a_package_it_may_not(client, world, token, shop, fields, words):
-    if fields.get("branch") == "adc2":
-        fields = {**fields, "branch": world["adc2"]}
+    if fields.get("branches") == "adc2":
+        fields = {**fields, "branches": [world["adc2"]]}
     package = make_package(world, **{**APPROVED, **fields})
 
     response = book_with(client, token, world, shop, package)
