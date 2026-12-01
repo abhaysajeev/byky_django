@@ -1025,6 +1025,37 @@ textarea.scr-drawer-input { height: auto; min-height: 72px; padding: 10px 13px; 
 .scr-is-reserved { visibility: hidden; }
 .scr-package-band { font-size: 12.5px; color: #4b4770; line-height: 1.4; }
 .scr-package-band b { color: #1a1640; }
+/* Package add/edit page only (fare/package_form.html, byky-package.js). */
+.scr-package-count { font-size: 11px; font-weight: 600; color: #6b6790; background: #f4f3f9; border-radius: 99px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
+.scr-package-count:empty { display: none; }
+.scr-package-count-row { margin-bottom: 16px; }
+.scr-package-option { margin-top: 14px; padding: 12px 14px; border: 1px solid #eeedf5; border-radius: 12px; background: #fbfaff; }
+.scr-package-option[hidden] { display: none; }
+.scr-package-option .scr-toggle-row { align-items: flex-start; }
+.scr-package-option .scr-toggle { margin-top: 1px; }
+.scr-package-option-label { display: block; font-size: 12.5px; font-weight: 600; color: #1a1640; }
+.scr-package-option-help { display: block; font-size: 11.5px; color: #6b6790; margin-top: 2px; line-height: 1.45; }
+.scr-package-free-check { padding: 2px 0; flex-wrap: wrap; row-gap: 2px; }
+.scr-package-dialog-help { margin-top: -8px; }
+/* The fare list drops below the dialog body instead of being clipped by it. */
+.scr-modal.scr-package-item-modal .scr-modal-body { overflow: visible; }
+.scr-package-item-modal .scr-combo-list { max-height: 260px; overflow-y: auto; z-index: 5; }
+.scr-package-item-modal .scr-combo-item-main { white-space: nowrap; }
+.scr-package-modal-foot { justify-content: flex-end; }
+.scr-package .scr-fare-table th, .scr-package .scr-fare-table td { white-space: nowrap; }
+.scr-package .scr-fare-table td { vertical-align: middle; }
+.scr-package-free-col { width: 1%; text-align: center !important; }
+.scr-package-muted { color: #a9a6c4; }
+.scr-badge-free { background: #e9f8f0; color: #14764a; padding: 3px 8px; }
+.scr-package-time { font-variant-numeric: tabular-nums; }
+.scr-package tr.is-error td { background: #fdf6f6; }
+.scr-package-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.scr-package .scr-table-scroll { position: relative; }
+.scr-package .byky-multi.is-readonly .byky-multi-control { pointer-events: none; background: #f8f7fb; }
+.scr-package .byky-multi.is-readonly .byky-pill-x { display: none; }
+.scr-package-reveal { animation: scr-package-reveal 0.16s ease-out; }
+@keyframes scr-package-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .scr-package-reveal { animation: none; } }
 .scr-fare-spacer { min-height: 0; }
 .scr-fare-price-grid { margin-top: 16px; }
 [data-fare] .scr-input:disabled, [data-package] .scr-input:disabled { background: #f8f7fb; color: #8b87b0; cursor: not-allowed; opacity: 1; }
