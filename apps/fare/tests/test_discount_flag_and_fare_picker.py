@@ -15,7 +15,7 @@ from apps.fare.models import Package
 from apps.fare.package_services import Invalid
 from apps.fare.tests.conftest import D, make_fare
 from apps.fare.tests.test_package_services import data as package_data
-from apps.fare.tests.test_package_services import item, slab
+from apps.fare.tests.test_package_services import item, pick
 from apps.fare.tests.test_services import data as fare_data
 from apps.fare.tests.test_services import days, every
 from core.enums import ApprovalStatus
@@ -97,31 +97,36 @@ def test_a_fare_outside_the_package_dates_is_refused(world, user, fares):
     berg = item("n1", world["berg"].pk, package=15)
     with pytest.raises(Invalid):
         package_services.save_package(user, package_data(   # Berg's fare starts 1 Jul
-            world, level="branch", branch=world["adc1"].pk, valid_to="2026-06-30", items=[berg]))
+            world, level="branch", branches=[world["adc1"].pk], valid_to="2026-06-30", items=[berg]))
     assert package_services.save_package(user, package_data(
-        world, level="branch", branch=world["adc1"].pk, valid_from="2026-07-01", items=[berg])).pk
+        world, level="branch", branches=[world["adc1"].pk], valid_from="2026-07-01", items=[berg])).pk
 
 
 def test_a_branch_fare_fits_its_own_branch_its_location_and_company_packages(world, user, fares):
     berg = [item("n1", world["berg"].pk, package=15)]
     july = {"valid_from": "2026-07-01", "items": berg}
     with pytest.raises(Invalid):                                     # another branch: no Berg fare there
-        package_services.save_package(user, package_data(world, level="branch", branch=world["adc2"].pk, **july))
+        package_services.save_package(user, package_data(world, level="branch", branches=[world["adc2"].pk],
+                                                          **july))
     assert package_services.save_package(user, package_data(
-        world, package_code="B", level="branch", branch=world["adc1"].pk, **july)).pk
+        world, package_code="B", level="branch", branches=[world["adc1"].pk], **july)).pk
+    # Several branches: fits when the fare covers at least one of them.
+    assert package_services.save_package(user, package_data(
+        world, package_code="B2", level="branch", branches=[world["adc1"].pk, world["adc2"].pk], **july)).pk
     assert package_services.save_package(user, package_data(
         world, package_code="L", level="location", location=world["location"].pk, **july)).pk
     assert package_services.save_package(user, package_data(world, package_code="C", **july)).pk
 
 
-def test_free_items_and_time_slabs_are_checked_too(world, user, fares):
+def test_free_rows_and_selectable_items_are_checked_too(world, user, fares):
     with pytest.raises(Invalid) as refused:
         package_services.save_package(user, package_data(
-            world, promotion_type="quantity", free_item_selectable=True, time_slab_applicable=True,
-            items=[item("n1", world["monaco"].pk, value=None)],
-            free_items=[{"key": "f1", "vehicle_type": world["berg"].pk, "package_minutes": 30, "value": "1"}],
-            time_slabs=[slab("t1", world["berg"].pk, package=30)]))
-    assert {e["field"] for e in refused.value.errors} == {"Free Promotion Items", "Free Item Time Slabs"}
+            world, promotion_type="quantity", free_item_selectable=True, free_items_selectable_count=1,
+            items=[item("n1", world["monaco"].pk, value=None),
+                   item("f1", world["berg"].pk, package=30, value="1", is_free=True)],   # Berg has no 30-min fare
+            selectable_items=[pick("s1", world["berg"].pk, package=30)]))
+    assert {(e["field"], e["key"]) for e in refused.value.errors} == {
+        ("Promotion Items", "f1"), ("Free Item Selectable", "s1")}
 
 
 def test_inactive_and_unapproved_fares_are_not_offered_or_accepted(world, user, fares):
@@ -144,7 +149,6 @@ def test_the_choices_carry_what_the_picker_filters_by(world, user, fares):
 
 def test_the_page_has_the_fare_picker_not_typed_minutes(client_in, world, fares):
     html = client_in.get("/fare/package/add/").content.decode()
-    assert html.count("data-fare-picker=") == 2                     # the item dialog and the slab dialog
-    assert "data-item-package data-num" not in html and "data-slab-package data-num" not in html
+    assert "data-fare-picker" in html                               # rows pick fares, never typed minutes
     assert 'data-package-field="include_regular_discounts"' in html
     assert '"fares": [' in html

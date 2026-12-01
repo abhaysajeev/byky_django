@@ -184,16 +184,21 @@ _PACKAGES_SAMPLE = {
             "qualifies": {"promotion_for": "quantity", "lower": "1", "upper": "3"},
             "promotion_type": "quantity",
             "include_regular_discounts": False,
+            "all_items_mandatory": True,
             "items": [
-                {"item_id": 40, "vehicle_type_id": 56, "package_minutes": 45, "value": None},
-                {"item_id": 41, "vehicle_type_id": 57, "package_minutes": 30, "value": None},
+                {"item_id": 40, "vehicle_type_id": 56, "package_minutes": 45, "value": None,
+                 "is_free": False, "free_quantity": None},
+                {"item_id": 41, "vehicle_type_id": 57, "package_minutes": 30, "value": None,
+                 "is_free": False, "free_quantity": None},
+                {"item_id": 42, "vehicle_type_id": 60, "package_minutes": 15, "value": None,
+                 "is_free": True, "free_quantity": 1},
             ],
-            "free_items": {"mode": "package_price", "items": [
-                {"free_item_id": 7, "vehicle_type_id": 60, "package_minutes": 15, "value": "20.000"}]},
+            "selectable_free_items": {"choose_up_to": 1, "items": [
+                {"selectable_item_id": 7, "vehicle_type_id": 61, "package_minutes": 15},
+                {"selectable_item_id": 8, "vehicle_type_id": 62, "package_minutes": 15}]},
             "time_slabs": [
-                {"slab_id": 3, "on_date": None, "weekday": 0, "start": "10:00", "end": "13:00",
-                 "vehicle_type_id": 60, "package_minutes": 15, "value": "20.000"}],
-            "free_item_note": "",
+                {"slab_id": 3, "on_date": None, "weekday": 0, "start": "10:00", "end": "13:00"}],
+            "free_items": None, "free_item_note": "",
         },
         {
             "package_id": 12, "version": "2026-10-17T16:02:11.009812+04:00",
@@ -202,11 +207,13 @@ _PACKAGES_SAMPLE = {
             "qualifies": {"promotion_for": "quantity", "lower": "2", "upper": "2"},
             "promotion_type": "package_price",
             "include_regular_discounts": True,
-            "items": [{"item_id": 31, "vehicle_type_id": 58, "package_minutes": 15, "value": "22.500"}],
-            "free_items": None, "time_slabs": [], "free_item_note": "",
+            "all_items_mandatory": False,
+            "items": [{"item_id": 31, "vehicle_type_id": 58, "package_minutes": 15, "value": "22.500",
+                       "is_free": False, "free_quantity": None}],
+            "selectable_free_items": None, "time_slabs": [], "free_items": None, "free_item_note": "",
         },
     ],
-    "by_vehicle_type": {"56": [14], "57": [14], "58": [12], "60": [14]},
+    "by_vehicle_type": {"56": [14], "57": [14], "58": [12], "60": [14], "61": [14], "62": [14]},
 }
 
 _PACKAGES_DESCRIPTION = """
@@ -216,11 +223,12 @@ each answer **replaces** what the app holds. Clear the package cache at every
 login.
 
 **Request** (`request_data`): `date` required (`YYYY-MM-DD`, company date);
-`vehicle_type_id` optional -- only packages that mention it (as an item, a
-free item or a time slab). The station comes from the login session.
+`vehicle_type_id` optional -- only packages that mention it (as a promotion
+item, free or not, or a selectable free item). The station comes from the login session.
 
 **Sent:** active, approved packages that cover this station -- the company's,
-this station's own (`level` `branch`) and its location's (`location`) -- in
+the Branch Wise ones that list this station (`level` `branch`; a package may
+list several branches) and its location's (`location`) -- in
 force on `date` **or the day after**. Most specific first (`branch`, then
 `location`, then `company`), then by code. A package is sent **even when an
 item has no fare at this station**: check the fares before offering it.
@@ -230,14 +238,21 @@ item has no fare at this station**: check the fares before offering it.
   (a number of vehicles; `lower` / `upper` whole numbers) or `amount` (AED).
 * `promotion_type` and each item's `value`:
   `amount` -- AED off; `percentage` -- % off; `package_price` -- the price
-  for that vehicle type and package time; `quantity` -- no value (`null`), the
-  reward is `free_items`.
-* `free_items` -- `null` unless `quantity` with free items: `mode` `free`
-  (each `value` a free count) or `package_price` (each `value` a price).
-* `time_slabs` -- `[]` unless the package uses them: `on_date` (or `null`),
-  `weekday` (Monday=0 ... Sunday=6, `null` = every day), `start` / `end`
-  (`HH:MM`, company time) and the vehicle type, package time and value for
-  that window (its meaning follows `free_items.mode`).
+  for that vehicle type and package time; `quantity` -- no value (`null`).
+* **Free items** (1 Dec 2026, `quantity` only) are rows of `items` with
+  `is_free: true` and `free_quantity` (how many free, a whole number; their
+  `value` is `null`). They are given **with** the promotion items. When
+  `all_items_mandatory` is `true`, only when the rental has **every** non-free
+  item of the package.
+* `selectable_free_items` -- `null` unless `quantity` with a selectable list:
+  `items` (vehicle type + package time each, no quantity) of which the
+  customer picks **up to** `choose_up_to` rows at billing.
+* `time_slabs` -- `[]` unless the package uses them: **when** the package
+  works -- `on_date` (or `null`), `weekday` (Monday=0 ... Sunday=6, `null` =
+  every day), `start` / `end` (`HH:MM`, company time). No value of their
+  own: the items price the rental. Empty = any time within its dates.
+* `free_items` (always `null`) and `free_item_note` (always `""`) are kept
+  only for older app builds; read the fields above instead.
 * `version` -- when the package last changed; a different value means the
   cached copy is stale.
 

@@ -7,18 +7,22 @@ serialise() turns a saved package back into the same JSON, for the edit screen.
 
 The shape:
 
-  {pk, company, package_code, package_name, level, branch, location,
+  {pk, company, package_code, package_name, level, branches, location,
    valid_from, valid_to, promotion_for,
-   lower_value, upper_value, promotion_type,
-   time_slab_applicable, free_item_selectable, free_item_selectable_note,
-   free_or_package_price, is_active,
-   items:      [{key, id, vehicle_type, package_minutes, value}],
-   free_items: [{key, id, vehicle_type, package_minutes, value}],
-   time_slabs: [{key, id, date_mode, specific_date, day, from, to,
-                 vehicle_type, package_minutes, value}]}
+   lower_value, upper_value, promotion_type, include_regular_discounts,
+   all_items_mandatory, time_slab_applicable,
+   free_item_selectable, free_items_selectable_count, is_active,
+   items:            [{key, id, vehicle_type, package_minutes, value, is_free}],
+   selectable_items: [{key, id, vehicle_type, package_minutes}],
+   time_slabs:       [{key, id, date_mode, specific_date, day, from, to}]}
+
+Redesign, 1 Dec 2026 (owner): branches is a list (Branch Wise); free items
+are Promotion Item rows with is_free (Quantity only, value = free quantity);
+the selectable list is separate (Quantity only, up to N rows); time slabs
+carry times only.
 
 Dates are ISO, times "HH:MM", money a decimal string. `key` names a row in
-messages: "i12"/"f3"/"t7" for saved rows, anything else for new ones. There
+messages: "i12"/"s3"/"t7" for saved rows, anything else for new ones. There
 is no lock_version -- Package doesn't carry one (models.py's own note on why).
 """
 
@@ -28,7 +32,6 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
 from apps.fare.models import (
-    FreeOrPackagePrice,
     PackageLevel,
     PromotionFor,
     PromotionType,
@@ -52,14 +55,14 @@ class ItemRow:
     vehicle_type: int
     package_minutes: int
     value: Decimal | None
+    is_free: bool = False
 
 
 @dataclass(frozen=True)
-class FreeItemRow:
+class SelectableRow:
     key: str
     vehicle_type: int
     package_minutes: int
-    value: Decimal
 
 
 @dataclass(frozen=True)
@@ -70,9 +73,6 @@ class TimeSlabRow:
     day: str
     start: datetime.time
     end: datetime.time
-    vehicle_type: int
-    package_minutes: int
-    value: Decimal
 
 
 @dataclass
@@ -80,7 +80,7 @@ class PackageSpec:
     package_code: str
     package_name: str
     level: str
-    branch: int | None
+    branches: tuple
     location: int | None
     valid_from: datetime.date
     valid_to: datetime.date
@@ -88,13 +88,13 @@ class PackageSpec:
     lower_value: Decimal
     upper_value: Decimal
     promotion_type: str
+    all_items_mandatory: bool
     time_slab_applicable: bool
     free_item_selectable: bool
-    free_item_selectable_note: str
-    free_or_package_price: str
+    free_items_selectable_count: int | None
     include_regular_discounts: bool
     items: tuple
-    free_items: tuple
+    selectable_items: tuple
     time_slabs: tuple
 
 
@@ -193,7 +193,14 @@ def _id(value):
         return None
 
 
-def _items(reader, rows, label, meta, *, value_required):
+def _flag(value):
+    return value in (True, "true", "1", 1, "on")
+
+
+def _items(reader, rows, label, meta, *, quantity):
+    """Promotion Items. For Quantity: paid rows have no value; free rows
+    (is_free) carry the free quantity. Otherwise every row has a value and
+    no row may be free."""
     parsed = []
     for index, row in enumerate(rows if isinstance(rows, list) else []):
         if not isinstance(row, dict):
@@ -203,29 +210,42 @@ def _items(reader, rows, label, meta, *, value_required):
         where = f"{label} · row {index + 1}"
         vehicle_type = reader.vehicle_type(row.get("vehicle_type"), key, where)
         package_minutes = reader.whole(row.get("package_minutes"), key, f"{where} · Package", minimum=1)
-        value = reader.money(row.get("value"), key, f"{where} · Value", required=value_required)
+        is_free = _flag(row.get("is_free"))
         meta["item_ids"][key] = _id(row.get("id"))
-        if None in (vehicle_type, package_minutes) or (value_required and value is None):
+        if is_free and not quantity:
+            reader.fail(key, f"{where} · Free", "Free items are only for Quantity promotions.")
             continue
-        parsed.append(ItemRow(key, vehicle_type, package_minutes, value))
+        if is_free:
+            free_qty = reader.whole(row.get("value"), key, f"{where} · Free Quantity", minimum=1, maximum=999)
+            if free_qty is None:
+                continue
+            value = Decimal(free_qty)
+        elif quantity:
+            value = None
+        else:
+            value = reader.money(row.get("value"), key, f"{where} · Value")
+            if value is None:
+                continue
+        if None in (vehicle_type, package_minutes):
+            continue
+        parsed.append(ItemRow(key, vehicle_type, package_minutes, value, is_free))
     return tuple(parsed)
 
 
-def _free_items(reader, rows, label, meta):
+def _selectable_items(reader, rows, label, meta):
     parsed = []
     for index, row in enumerate(rows if isinstance(rows, list) else []):
         if not isinstance(row, dict):
             reader.fail("", label, "A row could not be read.")
             continue
-        key = _key(row, "f") or f"free-new-{index}"
+        key = _key(row, "s") or f"select-new-{index}"
         where = f"{label} · row {index + 1}"
         vehicle_type = reader.vehicle_type(row.get("vehicle_type"), key, where)
         package_minutes = reader.whole(row.get("package_minutes"), key, f"{where} · Package", minimum=1)
-        value = reader.money(row.get("value"), key, f"{where} · Value")
-        meta["free_item_ids"][key] = _id(row.get("id"))
-        if None in (vehicle_type, package_minutes, value):
+        meta["selectable_ids"][key] = _id(row.get("id"))
+        if None in (vehicle_type, package_minutes):
             continue
-        parsed.append(FreeItemRow(key, vehicle_type, package_minutes, value))
+        parsed.append(SelectableRow(key, vehicle_type, package_minutes))
     return tuple(parsed)
 
 
@@ -244,18 +264,14 @@ def _time_slabs(reader, rows, label, meta):
         day = reader.choice(row.get("day"), key, f"{where} · Day", SlabDay.values, "a day")
         start = reader.time(row.get("from"), key, f"{where} · From")
         end = reader.time(row.get("to"), key, f"{where} · To")
-        vehicle_type = reader.vehicle_type(row.get("vehicle_type"), key, where)
-        package_minutes = reader.whole(row.get("package_minutes"), key, f"{where} · Package", minimum=1)
-        value = reader.money(row.get("value"), key, f"{where} · Value")
         meta["time_slab_ids"][key] = _id(row.get("id"))
-        if (None in (date_mode, day, start, end, vehicle_type, package_minutes, value)
+        if (None in (date_mode, day, start, end)
                 or (date_mode == SlabDateMode.SPECIFIC_DATE and specific_date is None)):
             continue
         if end <= start:
             reader.fail(key, f"{where} · To", "End time must be after start time.")
             continue
-        parsed.append(TimeSlabRow(key, date_mode, specific_date, day, start, end,
-                                   vehicle_type, package_minutes, value))
+        parsed.append(TimeSlabRow(key, date_mode, specific_date, day, start, end))
     return tuple(parsed)
 
 
@@ -266,21 +282,22 @@ def parse(data):
         "pk": _id(data.get("pk")),
         "company": _id(data.get("company")),
         "is_active": data.get("is_active") not in (False, "false", "0", 0, None),
-        "item_ids": {}, "free_item_ids": {}, "time_slab_ids": {},
+        "item_ids": {}, "selectable_ids": {}, "time_slab_ids": {},
     }
 
     package_code = reader.text(data.get("package_code"), "", "Package Code", max_length=30)
     package_name = reader.text(data.get("package_name"), "", "Package Name", max_length=100)
 
     level = reader.choice(data.get("level"), "", "Package Level", PackageLevel.values, "a promotion level")
-    branch = _id(data.get("branch"))
+    raw_branches = data.get("branches") if isinstance(data.get("branches"), list) else []
+    branches = tuple(sorted({b for b in (_id(v) for v in raw_branches) if b}))
     location = _id(data.get("location"))
-    if level == PackageLevel.BRANCH and not branch:
-        reader.fail("", "Branch", "Choose a branch.", missing=True)
+    if level == PackageLevel.BRANCH and not branches:
+        reader.fail("", "Branch", "Choose at least one branch.", missing=True)
     if level == PackageLevel.LOCATION and not location:
         reader.fail("", "Location", "Choose a location.", missing=True)
     if level != PackageLevel.BRANCH:
-        branch = None
+        branches = ()
     if level != PackageLevel.LOCATION:
         location = None
 
@@ -300,43 +317,51 @@ def parse(data):
     promotion_type = reader.choice(data.get("promotion_type"), "", "Promotion Type",
                                    PromotionType.values, "a promotion type")
 
-    time_slab_applicable = bool(data.get("time_slab_applicable"))
-    free_item_selectable = bool(data.get("free_item_selectable"))
-    free_item_selectable_note = str(data.get("free_item_selectable_note") or "").strip()
-    include_regular_discounts = data.get("include_regular_discounts") in (True, "true", "1", 1, "on")
-    free_or_package_price = reader.choice(data.get("free_or_package_price"), "", "Free / Package Price",
-                                        FreeOrPackagePrice.values, "Free or Package Price")
+    quantity = promotion_type == PromotionType.QUANTITY
+    include_regular_discounts = _flag(data.get("include_regular_discounts"))
+    time_slab_applicable = _flag(data.get("time_slab_applicable"))
 
-    items = _items(reader, data.get("items"), "Promotion Items", meta,
-                   value_required=promotion_type not in (None, PromotionType.QUANTITY))
-    if not items:
+    items = _items(reader, data.get("items"), "Promotion Items", meta, quantity=quantity)
+    if not [row for row in items if not row.is_free]:
         reader.fail("", "Promotion Items", "Add at least one promotion item.", missing=True)
+    has_free = any(row.is_free for row in items)
+    # Only meaningful with free rows; otherwise kept off.
+    all_items_mandatory = quantity and has_free and _flag(data.get("all_items_mandatory"))
 
-    free_items = ()
-    if promotion_type == PromotionType.QUANTITY and free_item_selectable:
-        free_items = _free_items(reader, data.get("free_items"), "Free Promotion Items", meta)
-        if not free_items:
-            reader.fail("", "Free Promotion Items", "Add at least one free item.", missing=True)
+    # Free Item Selectable: Quantity only, its own list, up to N rows chosen.
+    free_item_selectable = quantity and _flag(data.get("free_item_selectable"))
+    selectable_items, selectable_count = (), None
+    if free_item_selectable:
+        selectable_items = _selectable_items(reader, data.get("selectable_items"), "Free Item Selectable", meta)
+        if not selectable_items:
+            reader.fail("", "Free Item Selectable", "Add at least one selectable free item.", missing=True)
+        selectable_count = reader.whole(data.get("free_items_selectable_count"), "",
+                                        "No. of Free Items Selectable", minimum=1, maximum=99)
+        if selectable_count and selectable_items and selectable_count > len(selectable_items):
+            reader.fail("", "No. of Free Items Selectable",
+                        f"Cannot be more than the {len(selectable_items)} item(s) listed.")
+            selectable_count = None
 
     time_slabs = ()
     if time_slab_applicable:
-        time_slabs = _time_slabs(reader, data.get("time_slabs"), "Free Item Time Slabs", meta)
+        time_slabs = _time_slabs(reader, data.get("time_slabs"), "Time Slab", meta)
         if not time_slabs:
-            reader.fail("", "Free Item Time Slabs", "Add at least one time slab.", missing=True)
+            reader.fail("", "Time Slab", "Add at least one time slab.", missing=True)
 
     required = (package_code, package_name, level, valid_from, valid_to, promotion_for,
-               lower_value, upper_value, promotion_type, free_or_package_price)
-    if None in required or not items:
+                lower_value, upper_value, promotion_type)
+    if (None in required or not items or reader.errors
+            or (free_item_selectable and (not selectable_items or selectable_count is None))):
         return Parsed(None, reader.errors, meta)
 
     spec = PackageSpec(
-        package_code=package_code, package_name=package_name, level=level, branch=branch, location=location,
+        package_code=package_code, package_name=package_name, level=level, branches=branches, location=location,
         valid_from=valid_from, valid_to=valid_to, promotion_for=promotion_for,
         lower_value=lower_value, upper_value=upper_value, promotion_type=promotion_type,
-        time_slab_applicable=time_slab_applicable, free_item_selectable=free_item_selectable,
-        free_item_selectable_note=free_item_selectable_note, free_or_package_price=free_or_package_price,
+        all_items_mandatory=all_items_mandatory, time_slab_applicable=time_slab_applicable,
+        free_item_selectable=free_item_selectable, free_items_selectable_count=selectable_count,
         include_regular_discounts=include_regular_discounts,
-        items=items, free_items=free_items, time_slabs=time_slabs,
+        items=items, selectable_items=selectable_items, time_slabs=time_slabs,
     )
     return Parsed(spec, reader.errors, meta)
 
@@ -345,13 +370,17 @@ def parse(data):
 
 
 def _item_json(row):
+    if row.is_free:
+        value = str(int(row.value))                  # the free quantity, a whole number
+    else:
+        value = str(row.value) if row.value is not None else None
     return {"key": f"i{row.pk}", "id": row.pk, "vehicle_type": row.vehicle_type_id,
-           "package_minutes": row.package_minutes, "value": str(row.value) if row.value is not None else None}
+            "package_minutes": row.package_minutes, "value": value, "is_free": row.is_free}
 
 
-def _free_item_json(row):
-    return {"key": f"f{row.pk}", "id": row.pk, "vehicle_type": row.vehicle_type_id,
-           "package_minutes": row.package_minutes, "value": str(row.value)}
+def _selectable_json(row):
+    return {"key": f"s{row.pk}", "id": row.pk, "vehicle_type": row.vehicle_type_id,
+            "package_minutes": row.package_minutes}
 
 
 def _time_slab_json(row):
@@ -359,25 +388,28 @@ def _time_slab_json(row):
         "key": f"t{row.pk}", "id": row.pk, "date_mode": row.date_mode,
         "specific_date": row.specific_date.isoformat() if row.specific_date else "",
         "day": row.day, "from": row.from_time.strftime("%H:%M"), "to": row.to_time.strftime("%H:%M"),
-        "vehicle_type": row.vehicle_type_id, "package_minutes": row.package_minutes, "value": str(row.value),
     }
 
 
 def serialise(package):
-    """A saved package in parse()'s shape. Expects items/free_items/time_slabs
-    prefetched (package_services.with_children)."""
+    """A saved package in parse()'s shape. Expects branches/items/
+    selectable_items/time_slabs prefetched (package_services.with_children)."""
     return {
-        "pk": package.pk, "company": package.company_id, "package_code": package.package_code, "package_name": package.package_name,
-        "level": package.level, "branch": package.branch_id, "location": package.location_id,
+        "pk": package.pk, "company": package.company_id, "package_code": package.package_code,
+        "package_name": package.package_name,
+        "level": package.level, "branches": sorted(b.pk for b in package.branches.all()),
+        "location": package.location_id,
         "valid_from": package.valid_from.isoformat(), "valid_to": package.valid_to.isoformat(),
         "promotion_for": package.promotion_for,
         "lower_value": str(package.lower_value), "upper_value": str(package.upper_value),
         "promotion_type": package.promotion_type,
-        "time_slab_applicable": package.time_slab_applicable, "free_item_selectable": package.free_item_selectable,
-        "free_item_selectable_note": package.free_item_selectable_note,
-        "free_or_package_price": package.free_or_package_price, "is_active": package.is_active,
         "include_regular_discounts": package.include_regular_discounts,
+        "all_items_mandatory": package.all_items_mandatory,
+        "time_slab_applicable": package.time_slab_applicable,
+        "free_item_selectable": package.free_item_selectable,
+        "free_items_selectable_count": package.free_items_selectable_count,
+        "is_active": package.is_active,
         "items": [_item_json(r) for r in package.items.all()],
-        "free_items": [_free_item_json(r) for r in package.free_items.all()],
+        "selectable_items": [_selectable_json(r) for r in package.selectable_items.all()],
         "time_slabs": [_time_slab_json(r) for r in package.time_slabs.all()],
     }
