@@ -24,6 +24,7 @@ from apps.rental.counted import counted
 from apps.rental.models import (
     MONEY_IN,
     Customer,
+    CustomerCounter,
     DiscountSource,
     Invoice,
     InvoiceItem,
@@ -36,6 +37,7 @@ from apps.rental.models import (
     Payment,
     PaymentKind,
     full_number,
+    highest_code_number,
 )
 from core import money
 from core.ids import uuid7
@@ -47,19 +49,28 @@ def next_customer_code(company):
 
     Not exposed on the Add form: the wireframe's own Add form has no
     Customer Code field, only its list column does, so it's generated here.
+
+    Counted in the company's CustomerCounter under a row lock (owner, 30 Nov
+    2026). Call it inside the transaction that saves the customer -- both
+    callers do (create_customer, writes.CustomerSave): a second create waits
+    for the first, and a failed create rolls its number back.
     """
-    last = (
-        Customer.objects.filter(company=company, customer_code__startswith="CU")
-        .order_by("-customer_code")
-        .values_list("customer_code", flat=True)
-        .first()
-    )
-    next_number = int(last[2:]) + 1 if last and last[2:].isdigit() else 1
-    code = f"CU{next_number:03d}"
-    while Customer.objects.filter(company=company, customer_code=code).exists():
-        next_number += 1
-        code = f"CU{next_number:03d}"
-    return code
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("next_customer_code must run inside the customer's transaction.")
+    counter = CustomerCounter.objects.select_for_update().filter(company=company).first()
+    if counter is None:                                  # a company's first customer since the counter came in
+        CustomerCounter.objects.get_or_create(
+            company=company,
+            defaults={"last_number": highest_code_number(Customer.objects.filter(company=company))},
+        )
+        counter = CustomerCounter.objects.select_for_update().get(company=company)
+    number = counter.last_number + 1
+    # Backstop only -- never needed while codes come from here alone.
+    while Customer.objects.filter(company=company, customer_code=f"CU{number:03d}").exists():
+        number += 1
+    counter.last_number = number
+    counter.save(update_fields=["last_number"])
+    return f"CU{number:03d}"
 
 
 class UnknownCustomer(Exception):
