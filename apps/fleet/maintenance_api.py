@@ -27,6 +27,7 @@ from apps.fleet.models import AssetCheck, IssueTarget, IssueType
 from apps.fleet.serializers import (
     AssetCheckCreateRequest,
     AssetCheckDetailRequest,
+    AssetCheckListDocsRequest,
     AssetCheckListRequest,
     AssetsRequest,
     ImageShareCreateRequest,
@@ -690,11 +691,27 @@ asset's serial number, ignoring case), `status`, all optional and combined --
 with `photo_url` / `photo_thumb_url` (server-relative,
 need the access token). Both: `from_date` / `to_date` (`YYYY-MM-DD`, company
 time, both days included). View only.
+
+**Operator app, this business day so far** (4 Dec 2026): `to_datetime`
+(`YYYY-MM-DD HH:MM:SS`, company time, normally now) returns the station's checks
+from the start of the business day that time falls in -- the report day start in
+Configurations, 04:00 (midnight if none is saved) -- up to and including it. With a
+04:00 start, `2026-12-04 21:15:00` gives 4 Dec 04:00 -> 21:15, and
+`2026-12-05 01:30:00` gives **4 Dec** 04:00 -> 5 Dec 01:30. The reply then also
+carries the window used, `from_datetime` / `to_datetime`. Send either `to_datetime`
+or the dates, never both: together they are refused (400 `invalid_request`).
+`mine` and `status` apply as usual.
 """,
-        request=envelope_request("AssetCheckListEnvelope", ManagerAssetCheckListRequest,
+        request=envelope_request("AssetCheckListEnvelope", AssetCheckListDocsRequest,
                                  request_data_required=False),
         responses=envelope_responses(
             (200, "ok", "Asset checks.", {"checks": [_MANAGER_CHECK_ROW], "page": 1, "pages": 1, "total": 1}),
+            (200, "ok", "Asset checks.", {"checks": [_CHECK_ROW], "page": 1, "pages": 1, "total": 1,
+                                          "from_datetime": "2026-12-04 04:00:00",
+                                          "to_datetime": "2026-12-05 01:30:00"},
+             "operator, with to_datetime"),
+            (400, "invalid_request", "Invalid request.",
+             {"errors": {"to_datetime": "cannot be combined with from_date or to_date"}}),
             *_OPERATOR_COMMON, SERVER_ERROR,
         ),
     )
@@ -722,11 +739,19 @@ time, both days included). View only.
         form.is_valid(raise_exception=True)
         values = form.validated_data
         zone = zone_for(branch.company)
+        window = None
+        if values.get("to_datetime"):
+            window = asset_checks.business_window(
+                branch.company, timezone.make_aware(values["to_datetime"], zone), zone)
         rows, page = asset_checks.station_list(
             branch, device=request.auth.device if values["mine"] else None, status=values.get("status") or None,
-            from_date=values.get("from_date"), to_date=values.get("to_date"), zone=zone, page=values["page"])
-        return envelope("ok", "Asset checks.", _page(page, {
-            "checks": [asset_checks.check_json(r, zone, Channel.OPERATOR) for r in rows]}))
+            from_date=values.get("from_date"), to_date=values.get("to_date"), window=window, zone=zone,
+            page=values["page"])
+        data = {"checks": [asset_checks.check_json(r, zone, Channel.OPERATOR) for r in rows]}
+        if window is not None:              # the window used, so the tablet can say "since 04:00"
+            data["from_datetime"] = window[0].astimezone(zone).strftime(asset_checks.TIME_FORMAT)
+            data["to_datetime"] = window[1].astimezone(zone).strftime(asset_checks.TIME_FORMAT)
+        return envelope("ok", "Asset checks.", _page(page, data))
 
 
 class AssetCheckDetailView(_AppView):
