@@ -858,7 +858,36 @@ up by `sync_id` **or** `order_no`, not both. A station-sync push
 Any tablet at the order's station can read it, so a rental is never stuck on
 a dead tablet. An order at another station is `unknown_order`, the same as
 one that does not exist.
+
+**`has_device_requests`** (this call only, 4 Dec 2026): `true` when a tablet sent
+this order any request that still counts -- an order request (discount,
+complimentary, invoice or receipt reprint, cancel), a credit-note request or a
+card-discount request -- pending, approved (also later revoked, used or
+redeemed), or a mix of approved and rejected. `false` when none was sent, or
+every one was rejected, withdrawn, closed at settle or cancelled.
 """
+
+
+# Request states that no longer count for has_device_requests (owner, 4 Dec 2026):
+# turned down, taken back by the operator, or closed unanswered at settle.
+_DEAD_ORDER_REQUEST = ("rejected", "withdrawn", "closed")
+_DEAD_CREDIT_NOTE = ("rejected", "cancelled")
+_DEAD_CARD_CLAIM = ("rejected", "cancelled")
+
+
+def has_device_requests(order):
+    """True when the tablet sent this order any request that still counts: an
+    order request (discount, complimentary, reprints, cancel), a credit-note
+    request or a card-discount request -- pending or decided, anything but
+    rejected / withdrawn / closed / cancelled. False when there are none, or
+    every one was turned down (owner, 4 Dec 2026). Approved, revoked, used and
+    redeemed count: something did happen on the order."""
+    from apps.rental.models import CreditNoteSource
+
+    return (order.requests.exclude(status__in=_DEAD_ORDER_REQUEST).exists()
+            or order.credit_notes.filter(source=CreditNoteSource.DEVICE)
+            .exclude(status__in=_DEAD_CREDIT_NOTE).exists()
+            or order.card_claims.exclude(status__in=_DEAD_CARD_CLAIM).exists())
 
 
 class OrderDetailView(_OperatorView):
@@ -870,7 +899,7 @@ class OrderDetailView(_OperatorView):
         description=_DETAIL_DESCRIPTION,
         request=envelope_request("OrderDetailEnvelope", OrderDetailRequest),
         responses=envelope_responses(
-            (200, "ok", "Order.", _ORDER_SAMPLE),
+            (200, "ok", "Order.", {**_ORDER_SAMPLE, "has_device_requests": False}),
             (400, "invalid_request", "sync_id or order_no is required.",
              {"errors": {"sync_id": "or order_no is required"}}),
             *_error_rows("unknown_order"),
@@ -893,6 +922,7 @@ class OrderDetailView(_OperatorView):
         except services.OrderRefused as refusal:
             return _refused(refusal)
         data = order_json(order, zone=zone_for(branch.company), next_order_number=_counter_number(request.auth))
+        data["has_device_requests"] = has_device_requests(order)     # orders/detail only (4 Dec 2026)
         return envelope("ok", "Order.", data)
 
 

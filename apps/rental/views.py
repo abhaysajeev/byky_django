@@ -647,7 +647,7 @@ def _receipt(invoice, zone):
         # The tablet's transaction number, as sent at booking (owner, 28 Oct 2026).
         "trans_no": order.transaction_no or "—",
         "station": invoice.branch_name, "emirate": invoice.branch.location.state.name,
-        "company": invoice.company_name, "trn": invoice.company_trn or "—",
+        "company": print_company_name(invoice.company, invoice.company_name), "trn": invoice.company_trn or "—",
         "open_by": order.created_by.display_name if order.created_by_id else "—",
         "closed_by": invoice.issued_by.display_name,
         "starting_time": _clock(local(order.start_time)), "returning_time": _clock(local(returned)),
@@ -925,12 +925,25 @@ class CreditNoteReceiptView(PagePermissionMixin, View):
         return render(request, "rental/partials/credit_note_receipt.html", _credit_note_print(note, zone))
 
 
+# Web printouts only (owner, 4 Dec 2026): BYKY's legal name, hardcoded for now.
+# Keyed by company short code -- 0213 on live, 0598 on the older dev/qa copies.
+# Screens, reports, stored invoices and tablet prints keep the stored name.
+BYKY_PRINT_NAME = "BYKY SPORTS LEISURE EQUIP.RENTAL L.L.C - S.P"
+PRINT_LEGAL_NAME = {"0213": BYKY_PRINT_NAME, "0598": BYKY_PRINT_NAME}
+
+
+def print_company_name(company, stored_name):
+    """The company name a web invoice / credit-note printout shows."""
+    return PRINT_LEGAL_NAME.get(getattr(company, "short_code", None), stored_name)
+
+
 def _credit_note_print(note, zone):
     invoice = note.invoice
     return {
         "note": note, "invoice": invoice, "date": note.decided_at.astimezone(zone).strftime("%d-%m-%Y"),
         "invoice_date": invoice.issued_at.astimezone(zone).strftime("%d-%m-%Y"),
         "emirate": invoice.branch.location.state.name,
+        "company": print_company_name(invoice.company, invoice.company_name),
         "issued_by": note.decided_by.display_name
         if note.decided_by_id else "—",
     }
