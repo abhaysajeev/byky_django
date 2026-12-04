@@ -1,0 +1,4 @@
+{% comment %}One count in the Status Tracking grid (client, 4 Dec 2026). A count above 0 is a
+button that opens the station dialog with only those vehicles (?show=); 0 stays plain text.
+Takes n, show (a views.SHOW key), label (for the screen reader) and tone (strong, rent,
+test, warn, short or empty). Reads r (the row) for the station's name.{% endcomment %}{% if n %}<button type="button" class="scr-trk-count{% if tone %} is-{{ tone }}{% endif %}" data-count-show="{{ show }}" aria-label="{{ n }} {{ label }} at {{ r.name }}: show them"><span>{{ n }}</span></button>{% else %}<span class="scr-trk-zero">0</span>{% endif %}

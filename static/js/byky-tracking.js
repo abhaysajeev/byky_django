@@ -261,16 +261,27 @@
       body.innerHTML = '<p class="scr-x-note">Could not load the vehicles. Try again.</p>';
     });
   }
+  /* A count in the row (client, 4 Dec 2026) opens the same dialog with only that
+     column's vehicles; the row itself still opens them all. */
+  var SHOWN = { vehicles: '', tags_read: 'Tags read by its reader', available: 'Available',
+                rent: 'On rent', test: 'On test', alert: 'On alert' };
   document.addEventListener('click', function (e) {
     var row = e.target.closest('tr[data-station-url]');
-    if (!row || e.target.closest('button, [data-missing-url]')) return;
+    if (!row) return;
+    var count = e.target.closest('[data-count-show]');
+    if (!count && e.target.closest('button, [data-missing-url]')) return;
     if (e.target.closest('a') && !e.target.closest('[data-station-open]')) return;
-    if (e.ctrlKey || e.metaKey || e.shiftKey) return;        // a new tab keeps the page link
+    if (!count && (e.ctrlKey || e.metaKey || e.shiftKey)) return;   // a new tab keeps the page link
     e.preventDefault();
-    openStation = { url: row.dataset.stationUrl };
+    var show = count ? count.dataset.countShow : '';
+    var label = SHOWN[show] || '';
+    openStation = { url: row.dataset.stationUrl + (label ? '?show=' + encodeURIComponent(show) : '') };
     var box = modal('status-station', true);
     if (!box) return;
-    box.querySelector('[data-station-title]').textContent = row.dataset.stationName || 'Station';
+    box.querySelector('[data-station-title]').textContent =
+      (row.dataset.stationName || 'Station') + (label ? ' · ' + label : '');
+    var sub = box.querySelector('[data-station-sub]');
+    if (sub) sub.textContent = label ? 'Only these vehicles, as counted now' : 'Its tagged vehicles, missing first';
     box.querySelector('[data-station-body]').innerHTML = '<p class="scr-x-note">Loading…</p>';
     loadStation();
   });
