@@ -133,6 +133,29 @@ def _heard(presence, seen, own):
     return last.seen_at if last is not None and last.reader_id in own else presence.last_seen_at
 
 
+def _read(own, heard, now, window):
+    """Tags read: its own station's reader heard it within the missing window."""
+    return bool(own) and heard is not None and (now - heard).total_seconds() <= window
+
+
+def _column(presence, heard, now):
+    """The grid column a vehicle counts in -- rent / test / missing / alert /
+    available, or None (in service, unknown). Alert (legacy IsOnAlert): present
+    but not heard by its own reader for over a minute, or its signal weakening."""
+    state = presence.state
+    if state == PresenceState.ON_RENT:
+        return "rent"
+    if state == PresenceState.ON_TEST:
+        return "test"
+    if state == PresenceState.MISSING:
+        return "missing"
+    if state == PresenceState.PRESENT:
+        age = (now - heard).total_seconds() if heard else None
+        late = age is not None and age > ALERT_AFTER_S
+        return "alert" if presence.weak_since is not None or late else "available"
+    return None
+
+
 def station_status(branches, now=None):
     """The old RMS Status Tracking grid (Rms_Search_Vehicle_Status_Tracking +
     AntennaDataProcessing), one row per station, from the engine's state:
@@ -169,20 +192,11 @@ def station_status(branches, now=None):
         counts = dict.fromkeys(("tags_read", "rent", "test", "alert", "available", "missing"), 0)
         for p in mine:
             heard = _heard(p, seen, own)
-            age = (now - heard).total_seconds() if heard else None
-            if own and age is not None and age <= window:
+            if _read(own, heard, now, window):
                 counts["tags_read"] += 1
-            if p.state == PresenceState.ON_RENT:
-                counts["rent"] += 1
-            elif p.state == PresenceState.ON_TEST:
-                counts["test"] += 1
-            elif p.state == PresenceState.MISSING:
-                counts["missing"] += 1
-            elif p.state == PresenceState.PRESENT:
-                if p.weak_since is not None or (age is not None and age > ALERT_AFTER_S):
-                    counts["alert"] += 1
-                else:
-                    counts["available"] += 1
+            kind = _column(p, heard, now)
+            if kind:
+                counts[kind] += 1
         closed = branch_open_state(branch, now) == "closed"
         if closed:
             counts = dict.fromkeys(counts, 0)
@@ -195,23 +209,42 @@ def station_status(branches, now=None):
     return rows
 
 
-def station_vehicles(user, branch_id):
-    """One station's tagged vehicles -- missing first (STATE_ORDER), then by name."""
+# The grid's clickable counts (client, 4 Dec 2026): each opens the station dialog
+# with only those vehicles. "vehicles" is the whole station, as the row click.
+SHOW = {"vehicles": "All vehicles", "tags_read": "Tags read", "available": "Available",
+        "rent": "On rent", "test": "On test", "alert": "On alert", "missing": "Missing"}
+# how a present vehicle reads in the dialog, split as the grid counts it
+COLUMN_LOOK = {"alert": ("On alert", "behind"), "available": ("Available", "met")}
+
+
+def station_vehicles(user, branch_id, show=None):
+    """One station's tagged vehicles -- missing first (STATE_ORDER), then by name.
+    `show` keeps only one grid column's vehicles (SHOW), counted exactly as
+    station_status counts them."""
     scope = VehiclePresence.objects.filter(company__in=companies_for(user), branch_id=branch_id)
     presences = list(scope.select_related("vehicle__vehicle_type", "heard_by_branch"))
     tags = {p.pk: engine.tag_of(p.vehicle.rfid_epc) for p in presences}
     fresh = {t.tag: t for t in TagLastSeen.objects.filter(tag__in=set(tags.values()))}
-    own_readers = set(ReaderAssignment.objects.filter(branch_id=branch_id, to_at__isnull=True)
-                      .values_list("reader_id", flat=True))
+    own = {r.pk for r in _station_readers([branch_id]).get(branch_id, [])}
+    window = engine.timings_by_branch([branch_id]).get(branch_id, engine.COMPANY_DEFAULT).missing
+    now = timezone.now()
     rank = {state: n for n, state in enumerate(STATE_ORDER)}
     rows = []
     for p in presences:
         # the engine stores last-heard only every few minutes; the tag's row is exact
-        last = fresh.get(tags[p.pk])
-        heard = last.seen_at if last is not None and last.reader_id in own_readers else p.last_seen_at
+        heard = _heard(p, fresh, own)
+        column = _column(p, heard, now)
+        if show == "tags_read" and not _read(own, heard, now, window):
+            continue
+        if show in ("available", "rent", "test", "alert", "missing") and column != show:
+            continue
+        label, tone = COLUMN_LOOK.get(column, (p.get_state_display(), TONE[p.state]))
+        reason = REASON_LABEL.get(p.reason, "")
+        if column == "alert":
+            reason = "Signal weakening" if p.weak_since is not None else "Not heard for over a minute"
         rows.append({"name": p.vehicle.vehicle_name, "type": _vehicle_type(p.vehicle), "state": p.state,
-                     "state_label": p.get_state_display(), "badge": BADGE[p.state], "tone": TONE[p.state],
-                     "reason": REASON_LABEL.get(p.reason, ""), "since": p.since, "last_seen": heard,
+                     "state_label": label, "badge": BADGE[p.state], "tone": tone,
+                     "reason": reason, "since": p.since, "last_seen": heard,
                      "heard_at": p.heard_by_branch.name if p.heard_by_branch_id else "",
                      "low_battery": p.low_battery})
     return sorted(rows, key=lambda row: (rank[row["state"]], row["name"]))
@@ -249,6 +282,7 @@ class StatusView(TrackingScreenView):
         rows = station_status(shown)
         totals = {key: sum(r[key] for r in rows) for key in ("rent", "test", "alert", "missing")}
         for r in rows:          # what the page compares between refreshes to show a change
+            r["tags_short"] = "short" if r["tags_read"] < r["vehicles"] and not r["closed"] else ""
             r["sig"] = "|".join(str(r[k]) for k in ("tags_read", "vehicles", "available", "rent", "test",
                                                     "alert", "missing", "antenna", "closed"))
         page = Paginator(rows, STATUS_PER_PAGE).get_page(params.get("page"))
@@ -265,7 +299,8 @@ class StatusView(TrackingScreenView):
 
 class StatusStationView(TrackingScreenView):
     """A station's vehicles for the Status Tracking dialog (client, 20 Nov 2026):
-    missing first, then the rest."""
+    missing first, then the rest. ?show= (a clicked count, 4 Dec 2026) keeps only
+    that column's vehicles."""
 
     template_name = "tracking/_status_station.html"
     page_code = "tracking.status"
@@ -275,8 +310,10 @@ class StatusStationView(TrackingScreenView):
         branch = branches_for(self.request.user).filter(pk=kwargs["branch_id"]).first()
         if branch is None:
             raise Http404
-        context["branch"] = branch
-        context["vehicles"] = station_vehicles(self.request.user, branch.pk)
+        show = self.request.GET.get("show")
+        show = show if show in SHOW and show != "vehicles" else None
+        context["branch"], context["show"], context["show_label"] = branch, show, SHOW.get(show, "")
+        context["vehicles"] = station_vehicles(self.request.user, branch.pk, show)
         return context
 
 

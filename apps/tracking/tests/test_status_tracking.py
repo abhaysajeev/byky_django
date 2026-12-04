@@ -1,6 +1,6 @@
 """Status Tracking (client, 20 Nov 2026): the old RMS grid -- Country / Emirate /
 Station search; Rent / Test / Alert / Missing totals; per station Last updated,
-Tags read, Vehicles, Available, In rent, In test, In alert, Missing (a star that
+Tags read, Vehicles, Available, On rent, On test, On alert, Missing (a star that
 opens the missing vehicles) and Antenna -- and Reader CPU Approval's search and
 switches."""
 
@@ -59,7 +59,7 @@ def test_the_grid_has_the_old_rms_columns(client_in, station):
     page = client_in.get(reverse("tracking-status"))
     assert page.status_code == 200
     body = page.content.decode()
-    for label in ("Status Tracking", "Tags read", "Available", "In rent", "In test", "In alert", "Missing", "Antenna"):
+    for label in ("Status Tracking", "Tags read", "Available", "On rent", "On test", "On alert", "Missing", "Antenna"):
         assert label in body
 
     row = page.context["rows"][0]
@@ -119,6 +119,62 @@ def test_a_station_opens_its_vehicles_missing_first(client_in, world, station):
     assert client_in.get(reverse("tracking-status-station", args=[world["theirs"].pk])).status_code == 404
     page = client_in.get(reverse("tracking-status"), {"branch": world["adc1"].pk})      # the page still works
     assert page.status_code == 200 and len(page.context["vehicles"]) == 6
+
+
+def test_labels_read_on_not_in(client_in, station):
+    """Client, 4 Dec 2026: "On rent", "On test", "On alert" -- not "In rent" / "In ... mode"."""
+    body = client_in.get(reverse("tracking-status")).content.decode()
+    for old in ("In rent", "In test", "In alert", "mode</dt>"):
+        assert old not in body
+
+
+def test_each_count_above_zero_is_a_button_that_opens_its_vehicles(client_in, world, station):
+    body = client_in.get(reverse("tracking-status")).content.decode()
+    for show in ("tags_read", "vehicles", "available", "rent", "test", "alert"):
+        assert f'data-count-show="{show}"' in body
+    assert 'aria-label="2 on alert at ' in body
+    assert "data-missing-url" in body                        # the missing star is unchanged
+
+
+def test_a_zero_count_is_plain_text(client_in, world, station):
+    VehiclePresence.objects.filter(state=PresenceState.ON_TEST).delete()
+    body = client_in.get(reverse("tracking-status")).content.decode()
+    assert 'data-count-show="test"' not in body
+    assert '<span class="scr-trk-zero">0</span>' in body
+
+
+@pytest.mark.parametrize("show,names", [
+    ("available", ["AV1"]),
+    ("alert", ["AL1", "AL2"]),
+    ("rent", ["RE1"]),
+    ("test", ["TE1"]),
+    ("tags_read", ["AL1", "AL2", "AV1"]),
+    ("vehicles", ["MI1", "AL1", "AL2", "AV1", "RE1", "TE1"]),
+    ("nonsense", ["MI1", "AL1", "AL2", "AV1", "RE1", "TE1"]),
+])
+def test_a_count_shows_only_its_columns_vehicles(client_in, world, station, show, names):
+    """The dialog keeps exactly the vehicles the grid counted in that column."""
+    url = reverse("tracking-status-station", args=[world["adc1"].pk])
+    got = client_in.get(url, {"show": show}).context["vehicles"]
+    assert [v["name"] for v in got] == names
+    row = client_in.get(reverse("tracking-status")).context["rows"][0]
+    if show in row:
+        assert row[show] == len(names)
+
+
+def test_present_vehicles_read_as_the_grid_splits_them(client_in, world, station):
+    got = {v["name"]: v for v in client_in.get(
+        reverse("tracking-status-station", args=[world["adc1"].pk])).context["vehicles"]}
+    assert (got["AV1"]["state_label"], got["AV1"]["tone"]) == ("Available", "met")
+    assert (got["AL1"]["state_label"], got["AL1"]["reason"]) == ("On alert", "Not heard for over a minute")
+    assert (got["AL2"]["state_label"], got["AL2"]["reason"]) == ("On alert", "Signal weakening")
+    assert got["RE1"]["state_label"] == "On rent"
+
+
+def test_a_count_that_emptied_says_so(client_in, world, station):
+    VehiclePresence.objects.filter(state=PresenceState.ON_RENT).delete()
+    page = client_in.get(reverse("tracking-status-station", args=[world["adc1"].pk]), {"show": "rent"})
+    assert page.context["vehicles"] == [] and "None right now" in page.content.decode()
 
 
 def test_a_pending_reader_has_approve_and_block_and_no_menu(client_in, world, reader):  # noqa: F811

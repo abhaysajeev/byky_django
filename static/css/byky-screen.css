@@ -2118,3 +2118,28 @@ a.scr-x-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .scr-sus-card-edit { height: 30px; padding: 0 12px; font-size: 12px; }
 @media (max-width: 1199px) { .scr-sus-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 767px) { .scr-sus-grid { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 12px; } .scr-sus-view-btn span { display: none; } }
+
+/* -- Status Tracking: clickable counts (client, 4 Dec 2026) ---------------------------------
+   Each count above 0 opens the station dialog with only those vehicles. At rest it reads as
+   the plain number; on hover a soft pill in the column's tone fades in behind it and the number
+   springs up a touch; pressing sinks it. 0 stays plain text. */
+.scr-trk-count { position: relative; display: inline-flex; align-items: center; justify-content: center; min-width: 34px; height: 28px; margin: -4px 0; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: #1a1640; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; vertical-align: middle; transition: background-color .18s ease, box-shadow .18s ease, color .18s ease; }
+.scr-trk-count span { display: inline-block; transition: transform .28s cubic-bezier(.34, 1.56, .64, 1); }
+.scr-trk-count:hover, .scr-trk-count:focus-visible { background: #f1effa; box-shadow: 0 1px 2px rgba(26, 22, 64, .08), inset 0 0 0 1px #e4e1f3; }
+.scr-trk-count:hover span, .scr-trk-count:focus-visible span { transform: scale(1.18); }
+.scr-trk-count:active span { transform: scale(.94); transition-duration: .08s; }
+.scr-trk-count:focus-visible { outline: 2px solid #1a1640; outline-offset: 2px; }
+.scr-trk-count.is-strong { font-weight: 700; }
+.scr-trk-count.is-rent { color: #14764a; font-weight: 600; }
+.scr-trk-count.is-rent:hover, .scr-trk-count.is-rent:focus-visible { background: #e9f8f0; box-shadow: 0 1px 2px rgba(20, 118, 74, .12), inset 0 0 0 1px #c9ecd9; }
+.scr-trk-count.is-test { color: #2b52a0; font-weight: 600; }
+.scr-trk-count.is-test:hover, .scr-trk-count.is-test:focus-visible { background: #eaf1fd; box-shadow: 0 1px 2px rgba(43, 82, 160, .12), inset 0 0 0 1px #cfdcf6; }
+.scr-trk-count.is-warn { color: #b25d00; font-weight: 600; }
+.scr-trk-count.is-warn:hover, .scr-trk-count.is-warn:focus-visible { background: #fdf3e3; box-shadow: 0 1px 2px rgba(178, 93, 0, .12), inset 0 0 0 1px #f5dfba; }
+.scr-trk-count.is-short { color: #c2141a; font-weight: 600; }
+.scr-trk-count.is-short:hover, .scr-trk-count.is-short:focus-visible { background: #fdeced; box-shadow: 0 1px 2px rgba(194, 20, 26, .12), inset 0 0 0 1px #f6cfd1; }
+.scr-trk-zero { color: #9490bb; }
+@media (prefers-reduced-motion: reduce) {
+  .scr-trk-count, .scr-trk-count span { transition: none; }
+  .scr-trk-count:hover span, .scr-trk-count:focus-visible span, .scr-trk-count:active span { transform: none; }
+}
