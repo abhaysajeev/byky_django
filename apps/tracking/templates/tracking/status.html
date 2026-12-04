@@ -3,7 +3,7 @@
 {% block screen_title %}Status Tracking{% endblock %}
 {% block crumb %}Status Tracking{% endblock %}
 {% block heading %}{% if chosen_branch %}{{ chosen_name }}{% else %}Status Tracking{% endif %}{% endblock %}
-{% block sub %}{% if chosen_branch %}Where each tagged vehicle of this station stands now, missing first.{% else %}Every station with a reader: its vehicles in rent, on test, on alert and missing. Updates by itself.{% endif %}{% endblock %}
+{% block sub %}{% if chosen_branch %}Where each tagged vehicle of this station stands now, missing first.{% else %}Every station with a reader: its vehicles on rent, on test, on alert and missing. Click a count to see those vehicles. Updates by itself.{% endif %}{% endblock %}
 
 {% block body %}
 {% if chosen_branch %}
@@ -33,9 +33,9 @@
 <div class="scr-x scr-x-stack" data-tracking-live data-status-grid>
   <div class="scr-card">
     <dl class="scr-x-kpis">
-      <div data-status-total="rent"><dt>In rent mode</dt><dd>{{ totals.rent }}</dd></div>
-      <div data-status-total="test"><dt>In test mode</dt><dd>{{ totals.test }}</dd></div>
-      <div data-status-total="alert"><dt>In alert mode</dt><dd{% if totals.alert %} class="is-warn"{% endif %}>{{ totals.alert }}</dd></div>
+      <div data-status-total="rent"><dt>On rent</dt><dd>{{ totals.rent }}</dd></div>
+      <div data-status-total="test"><dt>On test</dt><dd>{{ totals.test }}</dd></div>
+      <div data-status-total="alert"><dt>On alert</dt><dd{% if totals.alert %} class="is-warn"{% endif %}>{{ totals.alert }}</dd></div>
       <div data-status-total="missing"><dt>Missing</dt><dd{% if totals.missing %} class="is-alert"{% endif %}>{{ totals.missing }}</dd></div>
     </dl>
   </div>
@@ -50,9 +50,9 @@
           <th scope="col" class="c">Tags read</th>
           <th scope="col" class="c">Vehicles</th>
           <th scope="col" class="c">Available</th>
-          <th scope="col" class="c">In rent</th>
-          <th scope="col" class="c">In test</th>
-          <th scope="col" class="c">In alert</th>
+          <th scope="col" class="c">On rent</th>
+          <th scope="col" class="c">On test</th>
+          <th scope="col" class="c">On alert</th>
           <th scope="col" class="c">Missing</th>
           <th scope="col" class="c">Antenna</th>
         </tr></thead>
@@ -61,12 +61,12 @@
           <tr class="scr-x-row" data-station="{{ r.id }}" data-sig="{{ r.sig }}" data-missing="{{ r.missing }}" data-station-url="{% url 'tracking-status-station' r.id %}" data-station-name="{{ r.name }}">
             <td data-label="Station"><a class="scr-x-name" href="?branch={{ r.id }}" data-station-open>{{ r.name }}</a>{% if r.closed %}<span class="scr-x-sub">Closed now</span>{% endif %}</td>
             <td data-label="Last updated" class="muted">{% if r.last_updated %}{{ r.last_updated|date:"d/m/Y" }}<span class="scr-x-sub">{{ r.last_updated|date:"h:i:s A" }}</span>{% else %}—{% endif %}</td>
-            <td data-label="Tags read" class="c{% if r.tags_read < r.vehicles and not r.closed %} is-short{% endif %}">{{ r.tags_read }}</td>
-            <td data-label="Vehicles" class="c"><b>{{ r.vehicles }}</b></td>
-            <td data-label="Available" class="c">{{ r.available }}</td>
-            <td data-label="In rent" class="c{% if r.rent %} is-rent{% endif %}">{{ r.rent }}</td>
-            <td data-label="In test" class="c">{{ r.test }}</td>
-            <td data-label="In alert" class="c{% if r.alert %} is-warn{% endif %}">{{ r.alert }}</td>
+            <td data-label="Tags read" class="c">{% include "tracking/_status_count.html" with n=r.tags_read show="tags_read" label="tags read" tone=r.tags_short %}</td>
+            <td data-label="Vehicles" class="c">{% include "tracking/_status_count.html" with n=r.vehicles show="vehicles" label="vehicles" tone="strong" %}</td>
+            <td data-label="Available" class="c">{% include "tracking/_status_count.html" with n=r.available show="available" label="available" tone="" %}</td>
+            <td data-label="On rent" class="c">{% include "tracking/_status_count.html" with n=r.rent show="rent" label="on rent" tone="rent" %}</td>
+            <td data-label="On test" class="c">{% include "tracking/_status_count.html" with n=r.test show="test" label="on test" tone="test" %}</td>
+            <td data-label="On alert" class="c">{% include "tracking/_status_count.html" with n=r.alert show="alert" label="on alert" tone="warn" %}</td>
             <td data-label="Missing" class="c">
               {% if r.missing %}
               <button type="button" class="scr-trk-star" data-missing-url="{% url 'tracking-status-missing' r.id %}" data-missing-name="{{ r.name }}" aria-label="{{ r.missing }} missing at {{ r.name }}: show them">
@@ -85,7 +85,7 @@
     </div>
     {% if page.paginator.num_pages > 1 %}{% include "byky/partials/server_pager.html" %}{% endif %}
   </div>
-  <p class="scr-x-note">In alert: at the station but not heard for over a minute, or its signal is weakening, the warning before missing. A station whose figures change moves to the top. A closed station shows 0; one with no working hours saved is tracked all day.</p>
+  <p class="scr-x-note">On alert: at the station but not heard for over a minute, or its signal is weakening, the warning before missing. A station whose figures change moves to the top. A closed station shows 0; one with no working hours saved is tracked all day.</p>
 </div>
 {% endif %}
 {% endblock %}
@@ -106,7 +106,7 @@
 <div class="scr-modal-veil" data-scr-modal-veil="status-station" hidden></div>
 <div class="scr-modal scr-x-modal scr-trk-station-modal" data-scr-modal="status-station" role="dialog" aria-modal="true" aria-labelledby="status-station-title" hidden>
   <div class="scr-modal-head">
-    <div><div class="scr-modal-title" id="status-station-title" data-station-title>Station</div><p class="scr-modal-sub">Its tagged vehicles, missing first</p></div>
+    <div><div class="scr-modal-title" id="status-station-title" data-station-title>Station</div><p class="scr-modal-sub" data-station-sub>Its tagged vehicles, missing first</p></div>
     <button type="button" class="scr-drawer-close" data-tracking-close aria-label="Close">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg>
     </button>
