@@ -203,6 +203,31 @@ def operator_targets(branch, now=None):
     return out
 
 
+# TEMPORARY (field request, 5 Dec 2026): the operator app must not show how much
+# a station has collected or still needs -- only the percentage. Until the RMS app
+# hides them itself, the operator reply sends 0 for every collection (money)
+# `achieved` / `pending`. `target`, `percent`, `status`, `met` and the customer
+# counts are untouched; the manager app and the web are unaffected.
+# Remove once the RMS app is updated (planned Monday 7 Dec 2026).
+HIDE_OPERATOR_COLLECTION_AMOUNTS = True
+
+
+def _blank_amounts(block):
+    if block:
+        block["achieved"] = block["pending"] = money.fmt(ZERO)
+        if block.get("today"):
+            block["today"]["achieved"] = block["today"]["pending"] = money.fmt(ZERO)
+
+
+def hide_collection_amounts(data):
+    """Zero the collection achieved/pending of an operator_targets reply."""
+    _blank_amounts(data.get("sales"))
+    for item in data.get("profiles") or []:
+        if item.get("metric") == TargetKind.SALES:
+            _blank_amounts(item)
+    return data
+
+
 _TYPE_ORDER = {PeriodType.MONTHLY: 0, PeriodType.ANNUAL: 1, PeriodType.CUSTOM: 2, PeriodType.DAILY: 3}
 
 
@@ -282,7 +307,10 @@ start) and `days_left`; `today` is `null` for a one-day or customer target.
         branch, refused = station_of(request.auth)
         if refused:
             return refused
-        return envelope("ok", "Targets.", operator_targets(branch, _now()))
+        data = operator_targets(branch, _now())
+        if HIDE_OPERATOR_COLLECTION_AMOUNTS:
+            data = hide_collection_amounts(data)
+        return envelope("ok", "Targets.", data)
 
 
 # -- Manager ---------------------------------------------------------------------------------
