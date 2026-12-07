@@ -35,8 +35,10 @@ from apps.crew.models import (
     DutyRosterDayType,
     Employee,
     EmployeeAddress,
+    Gender,
     LeaveStatus,
     LeaveType,
+    MaritalStatus,
     PunchType,
     RosterCategory,
     TeamScope,
@@ -88,6 +90,11 @@ class CrewScreenView(PagePermissionMixin, ThemedTemplateView):
             "countries_list": list(Country.objects.filter(is_active=True).values("id", "name")),
             "address_types_list": [
                 {"id": value, "name": label} for value, label in AddressType.choices
+            ],
+            # The model's stored values ("female"), shown by label ("Female").
+            "genders_list": [{"id": value, "name": label} for value, label in Gender.choices],
+            "marital_statuses_list": [
+                {"id": value, "name": label} for value, label in MaritalStatus.choices
             ],
             "attendance_methods_list": [
                 {"id": value, "name": label} for value, label in AttendanceMethod.choices
