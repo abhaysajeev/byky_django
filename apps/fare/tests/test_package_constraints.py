@@ -100,14 +100,20 @@ def test_package_selectable_item_package_range(world):
 # -- package_time_slab -------------------------------------------------------------------
 
 
-def test_package_slab_time_and_date_mode(world):
+def test_package_slab_time_and_kind(world):
+    """A slab's kind decides its fields, as on a fare rule (owner, 7 Dec 2026)."""
     package = make_package(world)
+
+    def slab(**fields):
+        return lambda: PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00", **fields)
+
     refused(lambda: PackageTimeSlab.objects.create(package=package, from_time="12:00", to_time="12:00"),
             "package_time_slab_order")
-    refused(lambda: PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00",
-                                                   date_mode="specific_date"), "package_time_slab_date_matches_mode")
-    refused(lambda: PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00",
-                                                   date_mode="all_dates", specific_date=D(2026, 4, 1)),
-            "package_time_slab_date_matches_mode")
-    PackageTimeSlab.objects.create(package=package, from_time="10:00", to_time="12:00",
-                                   date_mode="specific_date", specific_date=D(2026, 4, 1))
+    refused(slab(kind="single_date"), "package_time_slab_kind_fields")                     # no date
+    refused(slab(kind="every_day", on_date=D(2026, 4, 1)), "package_time_slab_kind_fields")
+    refused(slab(kind="selected_days"), "package_time_slab_kind_fields")                   # no days
+    refused(slab(kind="every_day", weekdays=[1]), "package_time_slab_kind_fields")
+    refused(slab(kind="selected_days", weekdays=[7]), "package_time_slab_weekday_values")
+    slab(kind="every_day")()
+    slab(kind="selected_days", weekdays=[0, 6])()
+    slab(kind="single_date", on_date=D(2026, 4, 1))()

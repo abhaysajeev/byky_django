@@ -24,17 +24,11 @@ from apps.fare.models import (
     PackageLevel,
     PromotionFor,
     PromotionType,
-    SlabDateMode,
-    SlabDay,
+    RuleKind,
 )
 from apps.fare.package_services import with_children
 from core.enums import ApprovalStatus
 
-# Day names -> the API's weekday numbers, Monday=0 ... Sunday=6 (as the fares).
-WEEKDAY = {
-    SlabDay.MONDAY: 0, SlabDay.TUESDAY: 1, SlabDay.WEDNESDAY: 2, SlabDay.THURSDAY: 3,
-    SlabDay.FRIDAY: 4, SlabDay.SATURDAY: 5, SlabDay.SUNDAY: 6,
-}
 # Most specific scope first, as the fare download sends the station's fare first.
 LEVEL_ORDER = {PackageLevel.BRANCH: 0, PackageLevel.LOCATION: 1, PackageLevel.COMPANY: 2}
 
@@ -106,6 +100,18 @@ def _item_json(row, quantity):
             "is_free": False, "free_quantity": None}
 
 
+def _slab_json(slab):
+    """When the package works, as a fare special price says it (owner, 7 Dec
+    2026): `kind` every_day / selected_days / single_date, `weekdays`
+    (Monday=0 ... Sunday=6) and `on_date`. `weekday` is kept for older builds:
+    the day when exactly one is chosen, else null -- read `kind` instead."""
+    days = sorted(slab.weekdays) if slab.kind == RuleKind.SELECTED_DAYS else []
+    return {"slab_id": slab.pk, "kind": slab.kind, "weekdays": days,
+            "on_date": slab.on_date.isoformat() if slab.kind == RuleKind.SINGLE_DATE else None,
+            "weekday": days[0] if len(days) == 1 else None,
+            "start": _hhmm(slab.from_time), "end": _hhmm(slab.to_time)}
+
+
 def _package_json(package):
     quantity = package.promotion_type == PromotionType.QUANTITY
     selectable = list(package.selectable_items.all())
@@ -132,10 +138,7 @@ def _package_json(package):
         } if quantity and package.free_item_selectable and selectable else None,
         # When the package works (times only, owner 1 Dec 2026). Empty = any time in its dates.
         "time_slabs": [
-            {"slab_id": r.pk,
-             "on_date": r.specific_date.isoformat() if r.date_mode == SlabDateMode.SPECIFIC_DATE else None,
-             "weekday": WEEKDAY.get(r.day), "start": _hhmm(r.from_time), "end": _hhmm(r.to_time)}
-            for r in package.time_slabs.all()
+            _slab_json(r) for r in package.time_slabs.all()
         ] if package.time_slab_applicable else [],
         # Kept for older tablet builds: free items are now rows of `items`.
         "free_items": None,

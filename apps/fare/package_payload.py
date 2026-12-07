@@ -14,12 +14,13 @@ The shape:
    free_item_selectable, free_items_selectable_count, is_active,
    items:            [{key, id, vehicle_type, package_minutes, value, is_free}],
    selectable_items: [{key, id, vehicle_type, package_minutes}],
-   time_slabs:       [{key, id, date_mode, specific_date, day, from, to}]}
+   time_slabs:       [{key, id, kind, weekdays, on_date, from, to}]}
 
 Redesign, 1 Dec 2026 (owner): branches is a list (Branch Wise); free items
 are Promotion Item rows with is_free (Quantity only, value = free quantity);
 the selectable list is separate (Quantity only, up to N rows); time slabs
-carry times only.
+carry times only. A slab's *when* is a fare rule's (owner, 7 Dec 2026): every
+day, selected weekdays (Monday=0 ... Sunday=6) or one date.
 
 Dates are ISO, times "HH:MM", money a decimal string. `key` names a row in
 messages: "i12"/"s3"/"t7" for saved rows, anything else for new ones. There
@@ -35,8 +36,7 @@ from apps.fare.models import (
     PackageLevel,
     PromotionFor,
     PromotionType,
-    SlabDateMode,
-    SlabDay,
+    RuleKind,
 )
 from apps.fare.pricing import Issue
 from core import money
@@ -47,6 +47,9 @@ WHOLE = re.compile(r"^\d+$")
 AMOUNT = re.compile(r"^-?\d+(\.\d+)?$")
 MAX_MONEY = Decimal("9999999999.999")
 CENTS = Decimal("0.001")          # money to the 3rd decimal (7 Oct 2026)
+ZERO_PRICE = ("A package price of 0 makes the ride free. Enter a price, or use a Quantity "
+              "promotion with a free item.")
+NEEDS_FREE = "A Quantity promotion needs a free item: add one, or turn on Free Item Selectable."
 
 
 @dataclass(frozen=True)
@@ -68,9 +71,9 @@ class SelectableRow:
 @dataclass(frozen=True)
 class TimeSlabRow:
     key: str
-    date_mode: str
-    specific_date: datetime.date | None
-    day: str
+    kind: str
+    weekdays: frozenset
+    on_date: datetime.date | None
     start: datetime.time
     end: datetime.time
 
@@ -197,7 +200,7 @@ def _flag(value):
     return value in (True, "true", "1", 1, "on")
 
 
-def _items(reader, rows, label, meta, *, quantity):
+def _items(reader, rows, label, meta, *, quantity, promotion_type=None):
     """Promotion Items. For Quantity: paid rows have no value; free rows
     (is_free) carry the free quantity. Otherwise every row has a value and
     no row may be free."""
@@ -226,6 +229,14 @@ def _items(reader, rows, label, meta, *, quantity):
             value = reader.money(row.get("value"), key, f"{where} · Value")
             if value is None:
                 continue
+            # Owner, 7 Dec 2026: a package price of 0 would make the ride free --
+            # free rides are a Quantity promotion's free items, not a 0 price.
+            if promotion_type == PromotionType.PACKAGE_PRICE and value == 0:
+                reader.fail(key, f"{where} · Value", ZERO_PRICE)
+                continue
+            if promotion_type == PromotionType.PERCENTAGE and value > 100:
+                reader.fail(key, f"{where} · Value", "A discount cannot be more than 100%.")
+                continue
         if None in (vehicle_type, package_minutes):
             continue
         parsed.append(ItemRow(key, vehicle_type, package_minutes, value, is_free))
@@ -249,7 +260,40 @@ def _selectable_items(reader, rows, label, meta):
     return tuple(parsed)
 
 
-def _time_slabs(reader, rows, label, meta):
+DAY_SHORT = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+UAE_ORDER = (6, 0, 1, 2, 3, 4, 5)              # Sunday first, as the screens list days
+
+
+def slab_when(row):
+    """"Every day" / "Sun, Mon" / "9 Dec 2026 (Wed)" -- the fare screen's wording."""
+    if row.kind == RuleKind.SINGLE_DATE:
+        return f"{row.on_date.day} {row.on_date:%b %Y} ({DAY_SHORT[row.on_date.weekday()]})"
+    if row.kind == RuleKind.SELECTED_DAYS:
+        return ", ".join(DAY_SHORT[d] for d in UAE_ORDER if d in row.weekdays)
+    return "Every day"
+
+
+def _days_of(row):
+    """The weekdays a slab can fall on (a single date: its own weekday)."""
+    if row.kind == RuleKind.EVERY_DAY:
+        return frozenset(range(7))
+    if row.kind == RuleKind.SINGLE_DATE:
+        return frozenset({row.on_date.weekday()})
+    return row.weekdays
+
+
+def slabs_clash(a, b):
+    """Two slabs that can apply on the same day at overlapping times (owner,
+    7 Dec 2026: the same date or day may not be added twice). Two single
+    dates clash only on the same date."""
+    if not (a.start < b.end and b.start < a.end):
+        return False
+    if a.kind == RuleKind.SINGLE_DATE and b.kind == RuleKind.SINGLE_DATE:
+        return a.on_date == b.on_date
+    return bool(_days_of(a) & _days_of(b))
+
+
+def _time_slabs(reader, rows, label, meta, valid_from=None, valid_to=None):
     parsed = []
     for index, row in enumerate(rows if isinstance(rows, list) else []):
         if not isinstance(row, dict):
@@ -257,22 +301,52 @@ def _time_slabs(reader, rows, label, meta):
             continue
         key = _key(row, "t") or f"slab-new-{index}"
         where = f"{label} · row {index + 1}"
-        date_mode = reader.choice(row.get("date_mode"), key, where, SlabDateMode.values, "a date mode")
-        specific_date = None
-        if date_mode == SlabDateMode.SPECIFIC_DATE:
-            specific_date = reader.date(row.get("specific_date"), key, f"{where} · Date")
-        day = reader.choice(row.get("day"), key, f"{where} · Day", SlabDay.values, "a day")
+        meta["time_slab_ids"][key] = _id(row.get("id"))
+        kind = row.get("kind")
+        if kind not in RuleKind.values:
+            reader.fail(key, f"{where} · When", "Choose when this applies.", missing=not kind)
+            continue
+        weekdays, bad_day = set(), False
+        if kind == RuleKind.SELECTED_DAYS:
+            for day in row.get("weekdays") or []:
+                number = _id(day)
+                if number is None or not 0 <= number <= 6:
+                    bad_day = True
+                else:
+                    weekdays.add(number)
+            if bad_day:
+                reader.fail(key, f"{where} · Days", "A day could not be read.")
+            elif not weekdays:
+                reader.fail(key, f"{where} · Days", "Choose at least one day.", missing=True)
+        on_date = reader.date(row.get("on_date"), key, f"{where} · Date") if kind == RuleKind.SINGLE_DATE else None
         start = reader.time(row.get("from"), key, f"{where} · From")
         end = reader.time(row.get("to"), key, f"{where} · To")
-        meta["time_slab_ids"][key] = _id(row.get("id"))
-        if (None in (date_mode, day, start, end)
-                or (date_mode == SlabDateMode.SPECIFIC_DATE and specific_date is None)):
+        if None in (start, end) or bad_day or (kind == RuleKind.SELECTED_DAYS and not weekdays) \
+                or (kind == RuleKind.SINGLE_DATE and on_date is None):
             continue
         if end <= start:
             reader.fail(key, f"{where} · To", "End time must be after start time.")
             continue
-        parsed.append(TimeSlabRow(key, date_mode, specific_date, day, start, end))
+        if on_date and valid_from and valid_to and not valid_from <= on_date <= valid_to:
+            reader.fail(key, f"{where} · Date", "Must be inside the package's dates.")
+            continue
+        slab = TimeSlabRow(key, kind, frozenset(weekdays), on_date, start, end)
+        for number, earlier in enumerate(parsed, start=1):
+            if slabs_clash(earlier, slab):
+                reader.fail(key, where, f"Overlaps row {_row_no(rows, earlier.key, number)} "
+                                        f"({slab_when(earlier)} · {earlier.start:%H:%M}–{earlier.end:%H:%M}).")
+                break
+        else:
+            parsed.append(slab)
     return tuple(parsed)
+
+
+def _row_no(rows, key, fallback):
+    """The 1-based form row that holds `key` (what the user sees in the grid)."""
+    for index, row in enumerate(rows):
+        if isinstance(row, dict) and (_key(row, "t") or f"slab-new-{index}") == key:
+            return index + 1
+    return fallback
 
 
 def parse(data):
@@ -321,7 +395,8 @@ def parse(data):
     include_regular_discounts = _flag(data.get("include_regular_discounts"))
     time_slab_applicable = _flag(data.get("time_slab_applicable"))
 
-    items = _items(reader, data.get("items"), "Promotion Items", meta, quantity=quantity)
+    items = _items(reader, data.get("items"), "Promotion Items", meta, quantity=quantity,
+                   promotion_type=promotion_type)
     if not [row for row in items if not row.is_free]:
         reader.fail("", "Promotion Items", "Add at least one promotion item.", missing=True)
     has_free = any(row.is_free for row in items)
@@ -342,9 +417,14 @@ def parse(data):
                         f"Cannot be more than the {len(selectable_items)} item(s) listed.")
             selectable_count = None
 
+    # Owner, 7 Dec 2026: a Quantity promotion gives something free -- a free
+    # row or a selectable list. Without either it would give nothing.
+    if quantity and items and not has_free and not free_item_selectable:
+        reader.fail("", "Promotion Items", NEEDS_FREE, missing=True)
+
     time_slabs = ()
     if time_slab_applicable:
-        time_slabs = _time_slabs(reader, data.get("time_slabs"), "Time Slab", meta)
+        time_slabs = _time_slabs(reader, data.get("time_slabs"), "Time Slab", meta, valid_from, valid_to)
         if not time_slabs:
             reader.fail("", "Time Slab", "Add at least one time slab.", missing=True)
 
@@ -385,9 +465,9 @@ def _selectable_json(row):
 
 def _time_slab_json(row):
     return {
-        "key": f"t{row.pk}", "id": row.pk, "date_mode": row.date_mode,
-        "specific_date": row.specific_date.isoformat() if row.specific_date else "",
-        "day": row.day, "from": row.from_time.strftime("%H:%M"), "to": row.to_time.strftime("%H:%M"),
+        "key": f"t{row.pk}", "id": row.pk, "kind": row.kind, "weekdays": sorted(row.weekdays),
+        "on_date": row.on_date.isoformat() if row.on_date else "",
+        "from": row.from_time.strftime("%H:%M"), "to": row.to_time.strftime("%H:%M"),
     }
 
 

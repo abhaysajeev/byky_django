@@ -61,8 +61,7 @@
 
   /* Dates are read from the picker itself, so the value is ISO whatever the display. */
   function picker(el, onChange) {
-    if (typeof flatpickr === 'undefined') return;
-    if (!el._flatpickr) flatpickr(el, { dateFormat: 'd M Y', allowInput: true });
+    if (!window.BykyDate || !BykyDate.attach(el)) return;   /* one picker behaviour app-wide */
     if (onChange) el._flatpickr.config.onChange.push(onChange);
   }
   function isoOf(el) {
