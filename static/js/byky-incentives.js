@@ -21,6 +21,15 @@
     button.disabled = on;
   }
 
+  /* ── Filters: profile, period, state ────────────────────────────── */
+  /* The bars reuse the Targets partials (targets/_profile_picker.html,
+   * _filters.html), whose selects carry data-tgt-filter. Their submit lives
+   * in byky-targets.js, which these pages do not load -- so a choice here
+   * changed nothing (QA, 7 Dec 2026). */
+  document.addEventListener('change', function (e) {
+    if (e.target.matches('[data-tgt-filter]') && e.target.form) e.target.form.submit();
+  });
+
   /* ── Calculate / Recalculate / Approve ───────────────────────────── */
   /* `where`: {month} or, with profiles, {profile, period} -- the server
      takes either (design/11). */
