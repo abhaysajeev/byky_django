@@ -197,7 +197,12 @@ _PACKAGES_SAMPLE = {
                 {"selectable_item_id": 7, "vehicle_type_id": 61, "package_minutes": 15},
                 {"selectable_item_id": 8, "vehicle_type_id": 62, "package_minutes": 15}]},
             "time_slabs": [
-                {"slab_id": 3, "on_date": None, "weekday": 0, "start": "10:00", "end": "13:00"}],
+                {"slab_id": 3, "kind": "selected_days", "weekdays": [3, 4], "on_date": None,
+                 "weekday": None, "start": "10:00", "end": "13:00"},
+                {"slab_id": 4, "kind": "selected_days", "weekdays": [6], "on_date": None,
+                 "weekday": 6, "start": "16:00", "end": "18:00"},
+                {"slab_id": 5, "kind": "single_date", "weekdays": [], "on_date": "2026-12-18",
+                 "weekday": None, "start": "09:00", "end": "12:00"}],
             "free_items": None, "free_item_note": "",
         },
         {
@@ -248,9 +253,21 @@ item has no fare at this station**: check the fares before offering it.
   `items` (vehicle type + package time each, no quantity) of which the
   customer picks **up to** `choose_up_to` rows at billing.
 * `time_slabs` -- `[]` unless the package uses them: **when** the package
-  works -- `on_date` (or `null`), `weekday` (Monday=0 ... Sunday=6, `null` =
-  every day), `start` / `end` (`HH:MM`, company time). No value of their
-  own: the items price the rental. Empty = any time within its dates.
+  works, the same three kinds as a fare's special prices:
+  * `kind` -- `every_day` | `selected_days` | `single_date`;
+  * `weekdays` -- the days for `selected_days` (Monday=0 ... Sunday=6), `[]`
+    otherwise;
+  * `on_date` -- the date for `single_date` (`YYYY-MM-DD`), `null` otherwise;
+  * `start` / `end` -- `HH:MM`, company time;
+  * `weekday` -- **deprecated**, kept for older builds: the day when exactly
+    one is chosen, otherwise `null` (a several-day slab is `null` too -- it
+    does **not** mean every day). Read `kind` + `weekdays`.
+
+  A slab applies when the rental's day matches its kind and the time is
+  inside `start`–`end`. Slabs never overlap and a single date is never in
+  the past or outside the package's dates (the web form refuses both). No
+  value of their own: the items price the rental. Empty = any time within
+  its dates.
 * `free_items` (always `null`) and `free_item_note` (always `""`) are kept
   only for older app builds; read the fields above instead.
 * `version` -- when the package last changed; a different value means the

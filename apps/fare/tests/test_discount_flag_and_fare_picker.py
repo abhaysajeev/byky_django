@@ -144,6 +144,9 @@ def test_the_choices_carry_what_the_picker_filters_by(world, user, fares):
         "id": fares["berg15_adc1"].pk, "company": world["company"].pk, "vehicle_type": world["berg"].pk,
         "vehicle_type_name": "Berg", "package_minutes": 15, "valid_from": "2026-07-01", "valid_to": "2026-12-31",
         "level": "branch", "branches": [world["adc1"].pk], "locations": [world["location"].pk],
+        # The normal fare, shown under a row's minutes (owner, 7 Dec 2026).
+        "base_fare": "50.000", "grace_minutes": 5, "concurrent_interval_minutes": 10,
+        "concurrent_fare": "10.000", "concurrent_grace_minutes": 0,
     }
 
 

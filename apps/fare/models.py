@@ -302,22 +302,6 @@ class PromotionType(models.TextChoices):
     PACKAGE_PRICE = "package_price", "Package Price"
 
 
-class SlabDateMode(models.TextChoices):
-    ALL_DATES = "all_dates", "All Dates"
-    SPECIFIC_DATE = "specific_date", "Specific Date"
-
-
-class SlabDay(models.TextChoices):
-    ALL_DAYS = "all_days", "All Days"
-    MONDAY = "monday", "Monday"
-    TUESDAY = "tuesday", "Tuesday"
-    WEDNESDAY = "wednesday", "Wednesday"
-    THURSDAY = "thursday", "Thursday"
-    FRIDAY = "friday", "Friday"
-    SATURDAY = "saturday", "Saturday"
-    SUNDAY = "sunday", "Sunday"
-
-
 class Package(ApprovalMixin, TimeStampedModel):
     """A package (called an offer until 2 Oct 2026): for rentals within a
     scope and validity, whose quantity or amount falls inside a band, gives a
@@ -451,12 +435,16 @@ class PackageSelectableItem(models.Model):
 class PackageTimeSlab(models.Model):
     """One Time Slab: *when* the package works (owner, 1 Dec 2026 -- option A:
     the slab has no value of its own; the Promotion Items price it). Common to
-    the whole package. Only relevant when Package.time_slab_applicable is set."""
+    the whole package. Only relevant when Package.time_slab_applicable is set.
+
+    When it applies is a fare special price's rule (owner, 7 Dec 2026): every
+    day, selected weekdays, or one date -- the same kinds and the same field
+    shape as FareRule, replacing the old date mode + single day (migration 0010)."""
 
     package = models.ForeignKey(Package, on_delete=models.CASCADE, related_name="time_slabs")
-    date_mode = models.CharField(max_length=15, choices=SlabDateMode.choices, default=SlabDateMode.ALL_DATES)
-    specific_date = models.DateField(null=True, blank=True)
-    day = models.CharField(max_length=10, choices=SlabDay.choices, default=SlabDay.ALL_DAYS)
+    kind = models.CharField(max_length=16, choices=RuleKind.choices, default=RuleKind.EVERY_DAY)
+    weekdays = ArrayField(models.IntegerField(choices=WeekDay.choices), default=list, blank=True)
+    on_date = models.DateField(null=True, blank=True)
     from_time = models.TimeField()
     to_time = models.TimeField()
 
@@ -464,12 +452,17 @@ class PackageTimeSlab(models.Model):
         db_table = "package_time_slab"
         constraints = [
             CheckConstraint(condition=Q(to_time__gt=F("from_time")), name="package_time_slab_order"),
+            CheckConstraint(condition=Q(weekdays__contained_by=list(WeekDay.values)),
+                            name="package_time_slab_weekday_values"),
             CheckConstraint(
-                condition=Q(date_mode=SlabDateMode.ALL_DATES, specific_date__isnull=True)
-                | Q(date_mode=SlabDateMode.SPECIFIC_DATE, specific_date__isnull=False),
-                name="package_time_slab_date_matches_mode",
+                condition=(
+                    Q(kind=RuleKind.EVERY_DAY, weekdays__len=0, on_date__isnull=True)
+                    | Q(kind=RuleKind.SELECTED_DAYS, weekdays__len__gt=0, on_date__isnull=True)
+                    | Q(kind=RuleKind.SINGLE_DATE, weekdays__len=0, on_date__isnull=False)
+                ),
+                name="package_time_slab_kind_fields",
             ),
         ]
 
     def __str__(self):
-        return f"{self.day} {self.from_time}-{self.to_time}"
+        return f"{self.kind} {self.from_time}-{self.to_time}"

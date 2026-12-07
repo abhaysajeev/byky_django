@@ -192,3 +192,46 @@ def test_each_becomes_amount_and_inventory_type_goes():
     assert after.promotion_type == "amount"
     assert not hasattr(after, "inventory_type")
     assert apps.get_model("fare", "PackageItem").objects.get(package=after).value == Decimal("5.000")
+
+
+# -- fare 0010: time slabs say "when" like a fare rule (owner, 7 Dec 2026) -----------------
+
+SLABS_BEFORE = [("fare", "0009_package_redesign")]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_old_slabs_map_to_kinds_and_back():
+    from apps.company.models import Company, Country, State
+
+    uae = Country.objects.create(short_code="AE", name="UAE")
+    state = State.objects.create(country=uae, short_code="AUH", name="Abu Dhabi")
+    company = Company.objects.create(short_code="BYKY", name="BYKY", country=uae, state=state,
+                                     phone_number="+9710", email="a@b.test")
+
+    apps = migrate(SLABS_BEFORE)
+    Package, Slab = (apps.get_model("fare", name) for name in ("Package", "PackageTimeSlab"))
+    package = Package.objects.create(
+        company_id=company.pk, package_code="P1", package_name="Promo", level="company",
+        valid_from=datetime.date(2026, 1, 1), valid_to=datetime.date(2026, 12, 31), promotion_for="quantity",
+        lower_value=Decimal("1"), upper_value=Decimal("5"), promotion_type="quantity")
+    ten, noon = datetime.time(10), datetime.time(12)
+    every = Slab.objects.create(package=package, date_mode="all_dates", day="all_days", from_time=ten, to_time=noon)
+    friday = Slab.objects.create(package=package, date_mode="all_dates", day="friday", from_time=ten, to_time=noon)
+    dated = Slab.objects.create(package=package, date_mode="specific_date", specific_date=datetime.date(2026, 4, 1),
+                                day="monday", from_time=ten, to_time=noon)
+
+    apps = migrate(MigrationExecutor(connection).loader.graph.leaf_nodes())
+    Slab = apps.get_model("fare", "PackageTimeSlab")
+    assert {s.pk: (s.kind, s.weekdays, s.on_date) for s in Slab.objects.all()} == {
+        every.pk: ("every_day", [], None),
+        friday.pk: ("selected_days", [4], None),
+        dated.pk: ("single_date", [], datetime.date(2026, 4, 1)),   # the day that never applied is dropped
+    }
+
+    apps = migrate(SLABS_BEFORE)
+    Slab = apps.get_model("fare", "PackageTimeSlab")
+    assert {s.pk: (s.date_mode, s.day, s.specific_date) for s in Slab.objects.all()} == {
+        every.pk: ("all_dates", "all_days", None),
+        friday.pk: ("all_dates", "friday", None),
+        dated.pk: ("specific_date", "all_days", datetime.date(2026, 4, 1)),
+    }

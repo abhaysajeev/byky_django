@@ -38,8 +38,7 @@
   function pad(n) { return (n < 10 ? '0' : '') + n; }
   function toIso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function picker(el) {
-    if (typeof flatpickr === 'undefined') return;
-    if (!el._flatpickr) flatpickr(el, { dateFormat: 'd M Y', allowInput: true });
+    if (!window.BykyDate || !BykyDate.attach(el)) return;   /* one picker behaviour app-wide */
     el._flatpickr.config.onChange.push(changed);
   }
   function isoOf(el) {

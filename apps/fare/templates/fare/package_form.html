@@ -331,6 +331,7 @@ What shows when (owner, Dec 2026):
           <div class="scr-combo-list" id="item-fare-list" role="listbox" hidden data-fare-picker-list></div>
         </div>
         <input type="hidden" data-item-package />
+        <div class="scr-package-normal" data-item-normal aria-live="polite" hidden></div>
       </div>
       <div class="scr-help scr-fare-span scr-package-dialog-help" id="item-fare-help" data-fare-picker-help>Fares in force within the package's dates, at its scope.</div>
       <div class="scr-field scr-fare-span" data-item-free-wrap hidden>
@@ -367,29 +368,22 @@ What shows when (owner, Dec 2026):
   <div class="scr-modal-body">
     <ul class="scr-msg-list" data-slab-errors role="alert" hidden></ul>
     <div class="scr-grid scr-fare-dialog-grid">
-      <div class="scr-field">
-        <span class="scr-label" id="slab-date-label">Date</span>
-        <div class="scr-radio-row scr-control-height" role="radiogroup" aria-labelledby="slab-date-label">
-          <label class="scr-radio-label"><input type="radio" class="scr-radio" name="slab-date-mode" value="all_dates" data-slab-date-mode /> All Dates</label>
-          <label class="scr-radio-label"><input type="radio" class="scr-radio" name="slab-date-mode" value="specific_date" data-slab-date-mode /> Specific Date</label>
-        </div>
-      </div>
-      <div class="scr-field scr-is-reserved" data-slab-date-wrap>
-        <label class="scr-label" for="slab-date">Specific Date<span class="scr-required">*</span></label>
-        <input id="slab-date" class="scr-input byky-date" data-slab-date placeholder="Select date" />
-      </div>
+      {% comment %}When, as a fare's special price (owner, 7 Dec 2026).{% endcomment %}
       <div class="scr-field scr-fare-span">
-        <label class="scr-label" for="slab-day">Day<span class="scr-required">*</span></label>
-        <select id="slab-day" class="scr-input" data-slab-day>
-          <option value="all_days">All Days</option>
-          <option value="monday">Monday</option>
-          <option value="tuesday">Tuesday</option>
-          <option value="wednesday">Wednesday</option>
-          <option value="thursday">Thursday</option>
-          <option value="friday">Friday</option>
-          <option value="saturday">Saturday</option>
-          <option value="sunday">Sunday</option>
+        <label class="scr-label" for="slab-kind">Applies on<span class="scr-required">*</span></label>
+        <select id="slab-kind" class="scr-input" data-slab-kind>
+          <option value="every_day">Every day</option>
+          <option value="selected_days">Selected days</option>
+          <option value="single_date">Single date</option>
         </select>
+      </div>
+      <div class="scr-field scr-fare-span" data-slab-days-wrap hidden>
+        <span class="scr-label">Days<span class="scr-required">*</span></span>
+        <div class="scr-fare-days" data-slab-days></div>
+      </div>
+      <div class="scr-field scr-fare-span" data-slab-date-wrap hidden>
+        <label class="scr-label" for="slab-date">Date<span class="scr-required">*</span></label>
+        <input id="slab-date" class="scr-input byky-date" data-slab-date data-min-today placeholder="Select date" />
       </div>
       <div class="scr-field">
         <label class="scr-label" for="slab-from">From<span class="scr-required">*</span></label>

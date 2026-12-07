@@ -30,6 +30,20 @@ PASSWORD = "Byky#2026"
 D = datetime.date
 
 
+PACKAGE_TODAY = datetime.date(2026, 1, 1)
+
+
+@pytest.fixture(autouse=True)
+def package_today(monkeypatch):
+    """Package calendars start today (owner, 7 Dec 2026). The fixtures' packages
+    run over 2026, so "today" is pinned to its first day; a test of the rule
+    itself sets its own."""
+    from apps.fare import package_services
+
+    monkeypatch.setattr(package_services, "_today", lambda company: PACKAGE_TODAY)
+    return PACKAGE_TODAY
+
+
 @pytest.fixture
 def world(db):
     uae = Country.objects.create(short_code="AE", name="United Arab Emirates")

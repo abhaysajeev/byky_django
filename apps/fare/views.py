@@ -10,6 +10,7 @@ server and the browser never re-implements the precedence.
 from django.db.models import Count, Q
 from django.http import Http404, JsonResponse
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.company import writes as company_writes
 from apps.company.models import UAE_WEEK
@@ -22,7 +23,7 @@ from apps.portal.permissions import PagePermissionMixin
 from apps.portal.screens import PrivilegeScreenView
 from apps.portal.services import has_permission
 from core.ordering import recent_first
-from core.timezones import business_date_for
+from core.timezones import business_date_for, zone_for
 from theme.views import ThemedTemplateView
 
 PAGE = "fare.fare"
@@ -368,6 +369,11 @@ class PackageFormView(PackageScreenView):
             # The Fare picker on every row (owner, 26 Nov 2026): a row picks one
             # of these instead of typing a vehicle type and package minutes.
             "fares": package_services.fare_choices(user),
+            # Time slabs pick days like a fare's special prices (owner, 7 Dec 2026).
+            "days": [{"value": day.value, "short": day.label[:3]} for day in UAE_WEEK],
+            # Package calendars start today (owner, 7 Dec 2026); the server checks too.
+            "today": timezone.localdate(timezone=zone_for(package.company if package else
+                                                           getattr(user, "company", None))).isoformat(),
         }
         context.update({
             "package": package,
