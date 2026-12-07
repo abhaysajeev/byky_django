@@ -106,3 +106,87 @@ def test_a_card_discount_request(settled, status, expected):
 def test_the_flag_is_in_the_api_docs(client, db):
     schema = client.get("/api/schema/").content.decode()
     assert "has_device_requests" in schema
+
+
+# The calling tablet's own requests never count (owner, 7 Dec 2026). One test
+# per row of the table agreed with the owner; A, B and C are tablets.
+def tablet(order, name):
+    from apps.devices.models import Device, DeviceStatus
+    from core.enums import Channel
+
+    return Device.objects.create(company_id=order.company_id, installation_id=f"tab-{name}", platform="android",
+                                 channel=Channel.OPERATOR, status=DeviceStatus.APPROVED,
+                                 approved_at=timezone.now())
+
+
+def sent_by(request, device):
+    type(request).objects.filter(pk=request.pk).update(device=device)
+
+
+@pytest.mark.parametrize(("row", "requests", "caller", "expected"), [
+    (2, [("A", "pending")], "A", False),
+    (3, [("A", "pending")], "B", True),
+    (4, [("A", "approved")], "B", True),
+    (5, [("A", "used")], "B", True),
+    (5, [("A", "revoked")], "B", True),
+    (6, [("A", "rejected")], "B", False),
+    (7, [("A", "withdrawn")], "B", False),
+    (7, [("A", "closed")], "B", False),
+    (8, [("A", "approved"), ("A", "rejected")], "B", True),
+    (9, [("A", "pending"), ("B", "pending")], "A", True),
+    (10, [("A", "pending"), ("B", "rejected")], "A", False),
+    (11, [("A", "pending"), ("B", "pending")], "C", True),
+])
+def test_the_calling_tablets_own_requests_never_count(settled, row, requests, caller, expected):
+    tablets = {name: tablet(settled, name) for name in "ABC"}
+    kinds = iter([OrderRequestKind.REPRINT, OrderRequestKind.ORDER_REPRINT, OrderRequestKind.DISCOUNT])
+    for name, status in requests:
+        sent_by(ask(settled, status, next(kinds)), tablets[name])
+    assert has_device_requests(settled, caller=tablets[caller]) is expected
+
+
+def test_row_1_no_requests_is_false_for_any_tablet(settled):
+    assert has_device_requests(settled, caller=tablet(settled, "A")) is False
+
+
+def test_row_12_a_web_credit_note_is_false_for_any_tablet(settled):
+    from apps.rental import credit_notes
+    from core.models import User
+
+    credit_notes.issue_directly(User.objects.filter(company=settled.company).first(), settled.invoice.pk,
+                                [settled.company_id], "10.00")
+    assert has_device_requests(settled, caller=tablet(settled, "A")) is False
+
+
+def test_a_credit_note_request_counts_only_for_other_tablets(settled):
+    a, b = tablet(settled, "A"), tablet(settled, "B")
+    CreditNote.objects.create(id=uuid7(), company=settled.company, branch=settled.branch, order=settled,
+                              invoice=settled.invoice, source="device", status="pending", device=a)
+    assert has_device_requests(settled, caller=a) is False
+    assert has_device_requests(settled, caller=b) is True
+
+
+def test_a_card_discount_request_counts_only_for_other_tablets(settled):
+    from apps.discount.models import CardGrade, CardType
+    from apps.discount.tests.conftest import make_claim, make_discount
+
+    a, b = tablet(settled, "A"), tablet(settled, "B")
+    card_type = CardType.objects.create(company=settled.company, code="TX", name="Test Card")
+    grade = CardGrade.objects.create(company=settled.company, card_type=card_type, code="GX", name="Test Gold")
+    make_claim(make_discount(grade, requires_approval=True), settled.customer, order=settled, device=a)
+    assert has_device_requests(settled, caller=a) is False
+    assert has_device_requests(settled, caller=b) is True
+
+
+def test_a_request_with_no_tablet_recorded_counts_as_another_tablets(settled):
+    ask(settled, "pending")                                   # device left empty
+    assert has_device_requests(settled, caller=tablet(settled, "A")) is True
+
+
+def test_orders_detail_leaves_out_the_calling_tablets_own_request(client, token, settled):
+    from apps.devices.models import Device
+
+    sent_by(ask(settled, "pending"), Device.objects.get(installation_id="till-1"))   # the token's own tablet
+    assert detail_flag(client, token, settled) is False
+    sent_by(ask(settled, "pending", OrderRequestKind.ORDER_REPRINT), tablet(settled, "B"))
+    assert detail_flag(client, token, settled) is True
