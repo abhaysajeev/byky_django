@@ -15,7 +15,6 @@ from apps.fare.models import (
     PackageTimeSlab,
     PromotionFor,
     PromotionType,
-    SlabDay,
 )
 from apps.fare.tests import test_api as base
 from apps.fare.tests.conftest import D, make_package
@@ -76,7 +75,8 @@ def test_a_package_comes_whole(client, world, token):
     free = PackageItem.objects.create(package=package, vehicle_type=world["monaco"], package_minutes=45,
                                       is_free=True, value=Decimal("2"))
     pick = PackageSelectableItem.objects.create(package=package, vehicle_type=world["berg"], package_minutes=15)
-    slab = PackageTimeSlab.objects.create(package=package, day=SlabDay.MONDAY, from_time=datetime.time(10),
+    slab = PackageTimeSlab.objects.create(package=package, kind="selected_days", weekdays=[0],
+                                          from_time=datetime.time(10),
                                           to_time=datetime.time(13))
 
     [row] = packages(client, token)["packages"]
@@ -96,7 +96,8 @@ def test_a_package_comes_whole(client, world, token):
         ],
         "selectable_free_items": {"choose_up_to": 1, "items": [
             {"selectable_item_id": pick.pk, "vehicle_type_id": world["berg"].pk, "package_minutes": 15}]},
-        "time_slabs": [{"slab_id": slab.pk, "on_date": None, "weekday": 0, "start": "10:00", "end": "13:00"}],
+        "time_slabs": [{"slab_id": slab.pk, "kind": "selected_days", "weekdays": [0], "on_date": None,
+                        "weekday": 0, "start": "10:00", "end": "13:00"}],
         "free_items": None,                                                      # kept for older builds
         "free_item_note": "",
     }

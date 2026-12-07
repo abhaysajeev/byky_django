@@ -10,7 +10,10 @@
    - Branch Wise picks several branches (searchable multi-select).
    - Free rows, All Promotion Items Mandatory and Free Item Selectable exist
      only for Promotion Type = Quantity; other types show no free wording.
-   - A time slab only limits when the package works: date, day, from, to. */
+   - A time slab only limits when the package works: every day, selected
+     days or one date (a fare special price's kinds, owner 7 Dec 2026), from,
+     to. Slabs may not overlap; a single date is today or later and inside
+     the package's dates -- the server checks the same. */
 (function () {
   'use strict';
 
@@ -24,10 +27,9 @@
   var options = JSON.parse(document.getElementById('package-options').textContent);
 
   var MAX_MONEY = 9999999999.99;
-  var DAY_LABEL = {
-    all_days: 'All Days', monday: 'Monday', tuesday: 'Tuesday', wednesday: 'Wednesday',
-    thursday: 'Thursday', friday: 'Friday', saturday: 'Saturday', sunday: 'Sunday'
-  };
+  /* Weekdays as the server numbers them: Monday=0 ... Sunday=6. */
+  var DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  var UAE_ORDER = (options.days || []).map(function (d) { return d.value; });   /* Sunday first */
   var PROMOTION_LABEL = { quantity: 'Quantity', amount: 'Amount', percentage: 'Percentage', package_price: 'Package Price' };
   var VEHICLE_NAME = {};
   options.vehicle_types.forEach(function (v) { VEHICLE_NAME[v.id] = v.name; });
@@ -76,11 +78,40 @@
   function toIso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
   function fromIso(iso) { var p = (iso || '').split('-'); return p.length === 3 ? new Date(+p[0], +p[1] - 1, +p[2]) : null; }
   function dateLabel(iso) { var d = fromIso(iso); return d ? d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear() : '—'; }
+  function weekdayOf(iso) { var d = fromIso(iso); return d ? (d.getDay() + 6) % 7 : null; }   /* Monday=0 */
+
+  /* A slab's "when", in the fare screen's words: Every day / Sun, Mon / 9 Dec 2026 (Wed). */
+  function whenLabel(row) {
+    if (row.kind === 'single_date') return dateLabel(row.on_date) + ' (' + DAY_SHORT[weekdayOf(row.on_date)] + ')';
+    if (row.kind === 'selected_days') {
+      return UAE_ORDER.filter(function (d) { return (row.weekdays || []).indexOf(d) !== -1; })
+        .map(function (d) { return DAY_SHORT[d]; }).join(', ');
+    }
+    return 'Every day';
+  }
+  function daysOf(row) {
+    if (row.kind === 'single_date') return [weekdayOf(row.on_date)];
+    if (row.kind === 'selected_days') return row.weekdays || [];
+    return [0, 1, 2, 3, 4, 5, 6];
+  }
+  /* The server's slabs_clash: they can fall on one day at overlapping times. */
+  function slabsClash(a, b) {
+    if (!(a.from < b.to && b.from < a.to)) return false;
+    if (a.kind === 'single_date' && b.kind === 'single_date') return a.on_date === b.on_date;
+    var days = daysOf(b);
+    return daysOf(a).some(function (d) { return days.indexOf(d) !== -1; });
+  }
 
   function picker(el, onChange) {
-    if (typeof flatpickr === 'undefined') return;
-    if (!el._flatpickr) flatpickr(el, { dateFormat: 'd M Y', allowInput: true });
+    if (!window.BykyDate || !BykyDate.attach(el)) return;
     if (onChange) el._flatpickr.config.onChange.push(onChange);
+  }
+  /* Package calendars start today (owner, 7 Dec 2026). A date already saved
+     earlier stays pickable, so an older package can still be edited. */
+  function minDate(el, savedIso) {
+    if (!el || !el._flatpickr || !options.today) return;
+    /* A Date, not the ISO text: flatpickr would read text in the shown 'd M Y' format. */
+    el._flatpickr.set('minDate', fromIso(savedIso && savedIso < options.today ? savedIso : options.today));
   }
   function isoOf(el) {
     var fp = el && el._flatpickr;
@@ -321,7 +352,7 @@
         else value = blank(row.value) ? '<span class="scr-fare-warn">Enter a value</span>' : money(row.value);
         return '<tr' + (bad[row.key] ? ' class="is-error"' : '') + '>' +
           '<td>' + esc(vehicleName(row.vehicle_type)) + '</td>' +
-          '<td>' + esc(row.package_minutes) + ' min</td>' +
+          minutesCell(row) +
           '<td class="scr-fare-num">' + value + '</td>' +
           (quantity ? '<td class="scr-package-free-col">' + (isFree ? '<span class="scr-badge scr-badge-free">Free</span>' : '') + '</td>' : '') +
           actions('item', row) + '</tr>';
@@ -342,7 +373,7 @@
       state.selectable_items.map(function (row) {
         return '<tr' + (bad[row.key] ? ' class="is-error"' : '') + '>' +
           '<td>' + esc(vehicleName(row.vehicle_type)) + '</td>' +
-          '<td>' + esc(row.package_minutes) + ' min</td>' +
+          minutesCell(row) +
           actions('selectable', row) + '</tr>';
       }).join(''));
   }
@@ -355,12 +386,10 @@
       return;
     }
     var bad = errorKeys();
-    host.innerHTML = table('<th>Date</th><th>Day</th><th>From</th><th>To</th>',
+    host.innerHTML = table('<th>Applies on</th><th>From</th><th>To</th>',
       state.time_slabs.map(function (row, i) {
-        var date = row.date_mode === 'specific_date' ? dateLabel(row.specific_date) : 'All Dates';
         return '<tr' + (bad[row.key] ? ' class="is-error"' : '') + '>' +
-          '<td>' + esc(date) + '</td>' +
-          '<td>' + esc(DAY_LABEL[row.day] || row.day) + '</td>' +
+          '<td>' + esc(whenLabel(row)) + '</td>' +
           '<td class="scr-package-time">' + esc(row.from) + '</td>' +
           '<td class="scr-package-time">' + esc(row.to) + '</td>' +
           actions('slab', row, 'time slab ' + (i + 1)) + '</tr>';
@@ -472,6 +501,43 @@
     return dateLabel(f.valid_from) + ' – ' + dateLabel(f.valid_to) + ' · ' + scope;
   }
 
+  /* The normal fare a row's vehicle type and minutes would cost without the
+     package (owner, 7 Dec 2026): the fares that fit, as for the picker. */
+  function normalFares(vehicleType, minutes) {
+    return FARES.filter(fareFits).filter(function (f) {
+      return String(f.vehicle_type) === String(vehicleType) && String(f.package_minutes) === String(minutes);
+    });
+  }
+  /* The limit a package price or amount off may not pass: the lowest one that fits. */
+  function lowestNormal(vehicleType, minutes) {
+    var fares = normalFares(vehicleType, minutes);
+    if (!fares.length) return null;
+    return Math.min.apply(null, fares.map(function (f) { return parseFloat(f.base_fare); }));
+  }
+  /* "Normal AED 45.00 · grace 10 min · then AED 15.00 / 15 min", or a range
+     when the fitting fares differ. Empty when no fare fits. */
+  function normalLine(vehicleType, minutes) {
+    var fares = normalFares(vehicleType, minutes);
+    if (!fares.length) return '';
+    var prices = fares.map(function (f) { return parseFloat(f.base_fare); });
+    var lo = Math.min.apply(null, prices), hi = Math.max.apply(null, prices);
+    if (lo !== hi) return 'Normal AED ' + money(lo) + '–' + money(hi) + ' · ' + fares.length + ' fares';
+    var f = fares[0];
+    var parts = ['Normal AED ' + money(f.base_fare)];
+    if (f.grace_minutes) parts.push('grace ' + f.grace_minutes + ' min');
+    if (f.concurrent_interval_minutes && f.concurrent_fare != null) {
+      parts.push('then AED ' + money(f.concurrent_fare) + ' / ' + f.concurrent_interval_minutes + ' min' +
+                 (f.concurrent_grace_minutes ? ' (grace ' + f.concurrent_grace_minutes + ' min)' : ''));
+    }
+    return parts.join(' · ');
+  }
+  /* The minutes cell of a grid row: minutes, the normal fare in grey beneath. */
+  function minutesCell(row) {
+    var line = normalLine(row.vehicle_type, row.package_minutes);
+    return '<td>' + esc(row.package_minutes) + ' min' +
+      (line ? '<div class="scr-package-normal">' + esc(line) + '</div>' : '') + '</td>';
+  }
+
   var itemBox = document.querySelector('[data-scr-modal="package-item"]');
   var itemVehicleType = itemBox.querySelector('[data-item-vehicle-type]');
   var itemPackage = itemBox.querySelector('[data-item-package]');
@@ -483,6 +549,12 @@
   var fareHelp = itemBox.querySelector('[data-fare-picker-help]');
   var fareInput = itemBox.querySelector('[data-fare-picker-input]');
   var fareList = itemBox.querySelector('[data-fare-picker-list]');
+  var itemNormal = itemBox.querySelector('[data-item-normal]');
+  function showNormal() {
+    var line = itemVehicleType.value && itemPackage.value ? normalLine(itemVehicleType.value, itemPackage.value) : '';
+    itemNormal.textContent = line;
+    itemNormal.hidden = !line;
+  }
   var shown = [], active = -1;
 
   /* Vehicle types with at least one fitting fare, plus the row's own. */
@@ -548,10 +620,12 @@
     fareInput.classList.remove('is-invalid');
     itemVehicleType.classList.remove('is-invalid');
     closeFares();
+    showNormal();
   }
   fareInput.addEventListener('focus', renderFares);
   fareInput.addEventListener('input', function () {
     itemPackage.value = '';                // typing undoes the pick until a fare is chosen
+    showNormal();
     active = -1;
     renderFares();
   });
@@ -588,6 +662,7 @@
       return String(f.vehicle_type) === type && String(f.package_minutes) === String(minutes);
     });
     if (!still) { itemPackage.value = ''; fareInput.value = ''; }
+    showNormal();
     fareInput.placeholder = type ? 'Search minutes' : 'Search vehicle type or minutes';
   });
 
@@ -652,6 +727,20 @@
       row.is_free = free;
       row.value = itemValueWrap.hidden ? null : itemValue.value.trim();
     }
+    if (!bad && list === 'items' && !free && row.value != null && row.value !== '') {
+      var type = promotionType.value, value = parseFloat(row.value);
+      var limit = lowestNormal(row.vehicle_type, row.package_minutes);
+      if (type === 'package_price' && value <= 0) {
+        problems.push('A package price of 0 makes the ride free. Enter a price, or use a Quantity promotion with a free item.');
+      } else if (type === 'package_price' && limit != null && value > limit) {
+        problems.push('Higher than the normal fare (AED ' + money(limit) + '). A package price must not cost more than a normal ride.');
+      } else if (type === 'amount' && limit != null && value > limit) {
+        problems.push('The discount is more than the normal fare (AED ' + money(limit) + ').');
+      } else if (type === 'percentage' && value > 100) {
+        problems.push('A discount cannot be more than 100%.');
+      }
+      if (problems.length) itemValue.classList.add('is-invalid');
+    }
     if (!bad) {
       var twin = state[list].some(function (r) {
         return r.key !== row.key && r.vehicle_type === row.vehicle_type && r.package_minutes === row.package_minutes &&
@@ -681,66 +770,92 @@
 
   var slabDialog = null;
   var slabBox = document.querySelector('[data-scr-modal="package-slab"]');
+  var slabKind = slabBox.querySelector('[data-slab-kind]');
+  var slabDaysWrap = slabBox.querySelector('[data-slab-days-wrap]');
+  var slabDays = slabBox.querySelector('[data-slab-days]');
   var slabDateWrap = slabBox.querySelector('[data-slab-date-wrap]');
   var slabDate = slabBox.querySelector('[data-slab-date]');
-  var slabDay = slabBox.querySelector('[data-slab-day]');
   var slabFrom = slabBox.querySelector('[data-slab-from]');
   var slabTo = slabBox.querySelector('[data-slab-to]');
   var slabErrors = slabBox.querySelector('[data-slab-errors]');
+  /* The saved single dates, by slab id: a past one may stay as it is on edit. */
+  var savedSlabDate = {};
+  (initial.time_slabs || []).forEach(function (r) { if (r.id) savedSlabDate[r.id] = r.on_date || ''; });
   [slabFrom, slabTo].forEach(timePicker);
   picker(slabDate);
+  /* The fare dialog's day chips, Sunday first. */
+  slabDays.innerHTML = (options.days || []).map(function (d) {
+    return '<label class="scr-fare-day"><input type="checkbox" value="' + d.value + '" /><span>' + esc(d.short) + '</span></label>';
+  }).join('');
 
-  /* Specific Date keeps its cell either way, so the radios never jump. */
-  function showSlabDateMode() {
-    var on = slabBox.querySelector('[data-slab-date-mode]:checked');
-    var specific = !!on && on.value === 'specific_date';
-    slabDateWrap.classList.toggle('scr-is-reserved', !specific);
-    slabDate.disabled = !specific;
+  function showSlabKind() {
+    reveal(slabDaysWrap, slabKind.value === 'selected_days');
+    reveal(slabDateWrap, slabKind.value === 'single_date');
   }
 
   function openSlab(key) {
     var existing = key && state.time_slabs.filter(function (r) { return r.key === key; })[0];
     var row = existing ? copy(existing) : {
-      key: newKey('t'), id: null, date_mode: 'all_dates', specific_date: '', day: 'all_days', from: '', to: ''
+      key: newKey('t'), id: null, kind: 'every_day', weekdays: [], on_date: '', from: '', to: ''
     };
-    slabDialog = { key: row.key };
+    slabDialog = { key: row.key, saved_date: row.id ? (savedSlabDate[row.id] || '') : '' };
     slabBox.querySelector('[data-slab-title]').textContent = (existing ? 'Edit' : 'Add') + ' time slab';
-    $$('[data-slab-date-mode]', slabBox).forEach(function (r) { r.checked = r.value === row.date_mode; });
-    setIso(slabDate, row.specific_date);
-    slabDay.value = row.day || 'all_days';
+    slabKind.value = row.kind || 'every_day';
+    $$('input', slabDays).forEach(function (b) { b.checked = (row.weekdays || []).indexOf(+b.value) !== -1; });
+    minDate(slabDate, slabDialog.saved_date);
+    setIso(slabDate, row.on_date);
     setTime(slabFrom, row.from);
     setTime(slabTo, row.to === '24:00' ? '00:00' : row.to);
-    [slabDate, slabFrom, slabTo].forEach(function (el) { el.classList.remove('is-invalid'); });
+    [slabDate, slabFrom, slabTo, slabDaysWrap].forEach(function (el) { el.classList.remove('is-invalid'); });
     slabErrors.hidden = true;
     slabErrors.innerHTML = '';
-    showSlabDateMode();
+    showSlabKind();
     Crud.open('package-slab');
-    slabBox.querySelector('[data-slab-date-mode]:checked').focus();
+    slabKind.focus();
   }
 
   function saveSlab() {
-    var dateMode = (slabBox.querySelector('[data-slab-date-mode]:checked') || {}).value || 'all_dates';
-    var specificDate = dateMode === 'specific_date' ? isoOf(slabDate) : '';
+    var kind = slabKind.value;
+    var weekdays = kind === 'selected_days'
+      ? $$('input:checked', slabDays).map(function (b) { return +b.value; }).sort() : [];
+    var onDate = kind === 'single_date' ? isoOf(slabDate) : '';
     var from = hhmm(slabFrom.value), to = hhmm(slabTo.value);
     var problems = [];
-    var dateBad = dateMode === 'specific_date' && !specificDate;
+    var daysBad = kind === 'selected_days' && !weekdays.length;
+    var dateBad = kind === 'single_date' && !onDate;
     var fromBad = !/^\d\d:\d\d$/.test(from), toBad = !/^\d\d:\d\d$/.test(to);
+    if (daysBad) problems.push('Choose at least one day.');
+    if (dateBad) problems.push('Pick the date.');
+    if (onDate && onDate < options.today && onDate !== slabDialog.saved_date) {
+      dateBad = true; problems.push('Pick a date from today on.');
+    }
+    var vf = isoOf(validFrom), vt = isoOf(validTo);
+    if (onDate && vf && vt && (onDate < vf || onDate > vt)) {
+      dateBad = true; problems.push('The date must be inside the package\'s dates.');
+    }
+    if (fromBad || toBad) problems.push('Enter From and To as HH:MM.');
+    else if (to <= from) { toBad = true; problems.push('To must be after From.'); }
+    var row = {
+      key: slabDialog.key, id: null, kind: kind, weekdays: weekdays, on_date: onDate, from: from, to: to
+    };
+    var existing = state.time_slabs.filter(function (r) { return r.key === slabDialog.key; })[0];
+    if (existing) row.id = existing.id;
+    if (!problems.length) {
+      state.time_slabs.forEach(function (other, i) {
+        if (other.key !== row.key && slabsClash(other, row)) {
+          problems.push('Overlaps row ' + (i + 1) + ' (' + whenLabel(other) + ' · ' + other.from + '–' + other.to + ').');
+        }
+      });
+    }
+    slabDaysWrap.classList.toggle('is-invalid', daysBad);
     slabDate.classList.toggle('is-invalid', dateBad);
     slabFrom.classList.toggle('is-invalid', fromBad);
     slabTo.classList.toggle('is-invalid', toBad);
-    if (dateBad) problems.push('Pick the specific date.');
-    if (fromBad || toBad) problems.push('Enter From and To as HH:MM.');
-    else if (to <= from) { slabTo.classList.add('is-invalid'); problems.push('To must be after From.'); }
     if (problems.length) {
       slabErrors.innerHTML = problems.map(function (p) { return '<li class="scr-msg-item">' + esc(p) + '</li>'; }).join('');
       slabErrors.hidden = false;
       return;
     }
-    var existing = state.time_slabs.filter(function (r) { return r.key === slabDialog.key; })[0];
-    var row = {
-      key: slabDialog.key, id: existing ? existing.id : null, date_mode: dateMode, specific_date: specificDate,
-      day: slabDay.value, from: from, to: to
-    };
     var rows = copy(state.time_slabs);
     var at = rows.map(function (r) { return r.key; }).indexOf(row.key);
     if (at === -1) rows.push(row); else rows[at] = row;
@@ -766,6 +881,15 @@
 
   function save(button) {
     checkNumbers(root);
+    /* Owner, 7 Dec 2026: a Quantity promotion gives something free -- the
+       server says the same (package_payload NEEDS_FREE). */
+    if (isQuantity() && state.items.length && !freeRows().length && !toggledOn(freeItemToggle)) {
+      errors = [{ key: '', field: 'Promotion Items',
+                  message: 'A Quantity promotion needs a free item: add one, or turn on Free Item Selectable.' }];
+      renderBanner();
+      Crud.showMessages({ title: 'Please fix the following', items: errors });
+      return;
+    }
     button.disabled = true;
     Crud.post(root.dataset.saveUrl, collect()).then(function (result) {
       button.disabled = false;
@@ -858,8 +982,10 @@
 
   itemBox.querySelector('[data-item-save]').addEventListener('click', saveItem);
   slabBox.querySelector('[data-slab-save]').addEventListener('click', saveSlab);
-  $$('[data-slab-date-mode]', slabBox).forEach(function (r) { r.addEventListener('change', showSlabDateMode); });
+  slabKind.addEventListener('change', showSlabKind);
   [validFrom, validTo].forEach(function (el) { picker(el, changed); });
+  minDate(validFrom, initial.valid_from);
+  minDate(validTo, initial.valid_to);
   // Enter in a dialog field saves the row (not inside the open fare list).
   itemBox.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && e.target.matches('[data-item-value]')) { e.preventDefault(); saveItem(); }
