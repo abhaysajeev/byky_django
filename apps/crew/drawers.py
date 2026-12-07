@@ -58,13 +58,16 @@ EMPLOYEE = {
             "fields": [
                 {"id": "dob", "label": "Date of Birth", "kind": "date", "required": False},
                 {
+                    # options_from, not a literal list: a literal list posts the
+                    # label ("Female") and every save failed "not one of the
+                    # available choices" (QA, 7 Dec 2026). Same as day_type below.
                     "id": "gender", "label": "Gender", "kind": "select", "required": False,
-                    "options": ["Male", "Female", "Other"],
+                    "options_from": "genders_list", "option_key": "name",
                 },
                 {
                     "id": "marital_status", "label": "Marital Status", "kind": "select",
                     "required": False,
-                    "options": ["Single", "Married", "Widowed", "Divorced"],
+                    "options_from": "marital_statuses_list", "option_key": "name",
                 },
                 {"id": "nationality", "label": "Nationality", "kind": "text", "required": False},
             ],
