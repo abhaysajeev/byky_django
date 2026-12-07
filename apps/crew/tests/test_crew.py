@@ -364,3 +364,13 @@ def test_a_designation_saves_its_team_scope(client_in, world):
     row = next(d for d in client_in.get("/crew/designation/list/").context["designations"] if d["code"] == "SUP")
     assert (row["team_scope"], row["fields_json"]["team_scope"]) == ("Assigned branches", "branches")
     assert Designation.objects.get(code="CASH").team_scope == "own"      # the default
+
+
+def test_employee_drawer_gender_and_marital_post_stored_values(client_in):
+    """Regression (QA, 7 Dec 2026): the drawer listed "Female" / "Single" as
+    literal options, so the posted label failed "not one of the available
+    choices". The options now carry the model's stored values."""
+    body = client_in.get("/crew/employee/list/").content.decode()
+    for value, label in (("female", "Female"), ("other", "Other"), ("single", "Single"), ("divorced", "Divorced")):
+        assert f'value="{value}"' in body and f">{label}<" in body
+    assert 'value="Female"' not in body and 'value="Single"' not in body
