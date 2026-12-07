@@ -34,7 +34,7 @@ def pick(key, vehicle_type, package=30):
 
 
 def slab(key, **extra):
-    return {"key": key, "date_mode": "all_dates", "day": "all_days", "from": "10:00", "to": "12:00", **extra}
+    return {"key": key, "kind": "every_day", "weekdays": [], "on_date": "", "from": "10:00", "to": "12:00", **extra}
 
 
 def data(world, **changes):
@@ -127,7 +127,10 @@ def test_only_free_rows_is_not_a_promotion(world, user):
 
 
 def test_all_items_mandatory_is_dropped_without_free_rows(world, user):
-    package = package_services.save_package(user, quantity(world, all_items_mandatory=True))
+    # Something is free through the selectable list, never through a free row.
+    package = package_services.save_package(user, quantity(
+        world, all_items_mandatory=True, free_item_selectable=True, free_items_selectable_count=1,
+        selectable_items=[pick("s1", world["berg"].pk)]))
     assert package.all_items_mandatory is False
 
 
@@ -162,9 +165,10 @@ def test_selectable_is_ignored_for_other_promotion_types(world, user):
 
 def test_time_slabs_store_times_only(world, user):
     package = package_services.save_package(user, data(
-        world, time_slab_applicable=True, time_slabs=[slab("t1", day="friday")]))
+        world, time_slab_applicable=True, time_slabs=[slab("t1", kind="selected_days", weekdays=[4])]))
     row = package.time_slabs.get()
-    assert (row.day, row.from_time.strftime("%H:%M"), row.to_time.strftime("%H:%M")) == ("friday", "10:00", "12:00")
+    assert (row.kind, row.weekdays, row.from_time.strftime("%H:%M"), row.to_time.strftime("%H:%M")) == \
+        ("selected_days", [4], "10:00", "12:00")
 
 
 def test_a_vehicle_type_from_another_company_is_refused(world, user):
@@ -212,7 +216,7 @@ def test_the_saved_package_round_trips(world, user):
     assert sent["items"][2]["value"] == "1"
     assert sent["selectable_items"][0]["vehicle_type"] == world["berg"].pk
     assert sent["free_items_selectable_count"] == 1
-    assert set(sent["time_slabs"][0]) == {"key", "id", "date_mode", "specific_date", "day", "from", "to"}
+    assert set(sent["time_slabs"][0]) == {"key", "id", "kind", "weekdays", "on_date", "from", "to"}
     assert package_services.save_package(user, sent).pk == package.pk
 
 

@@ -19,6 +19,7 @@ precedence-check until pricing/calculation is designed later.
 
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch
+from django.utils import timezone
 
 from apps.company.scoping import branches_for, companies_for, locations_for
 from apps.fare import package_payload
@@ -30,10 +31,12 @@ from apps.fare.models import (
     PackageLevel,
     PackageSelectableItem,
     PackageTimeSlab,
+    PromotionType,
 )
 from apps.fare.scoping import packages_for
 from apps.fleet.scoping import vehicle_types_for
 from core.enums import ApprovalStatus
+from core.timezones import zone_for
 
 
 class Invalid(Exception):
@@ -125,6 +128,12 @@ def fare_choices(user):
         "valid_from": f.valid_from.isoformat(), "valid_to": f.valid_to.isoformat(), "level": f.level,
         "branches": sorted(link.branch_id for link in f.branch_links.all()),
         "locations": sorted({link.branch.location_id for link in f.branch_links.all()}),
+        # The normal price, shown under a row's package minutes and the
+        # ceiling for its price (owner, 7 Dec 2026).
+        "base_fare": str(f.base_fare), "grace_minutes": f.grace_minutes,
+        "concurrent_interval_minutes": f.concurrent_interval_minutes,
+        "concurrent_fare": None if f.concurrent_fare is None else str(f.concurrent_fare),
+        "concurrent_grace_minutes": f.concurrent_grace_minutes,
     } for f in fares]
 
 
@@ -152,15 +161,61 @@ def _fare_errors(spec, context):
         return []
     fares = [f for f in _fares(company).filter(valid_from__lte=spec.valid_to, valid_to__gte=spec.valid_from)
              if fits_scope(f, spec.level, context["branches"], context["location"])]
-    known = {(f.vehicle_type_id, f.package_minutes) for f in fares}
+    normal = {}                       # (vehicle type, minutes) -> the lowest normal fare that fits
+    for f in fares:
+        pair = (f.vehicle_type_id, f.package_minutes)
+        normal[pair] = min(normal.get(pair, f.base_fare), f.base_fare)
     errors = []
     for label, rows in (("Promotion Items", spec.items), ("Free Item Selectable", spec.selectable_items)):
         for row in rows:
-            if (row.vehicle_type, row.package_minutes) not in known:
+            pair = (row.vehicle_type, row.package_minutes)
+            if pair not in normal:
                 errors.append(_error(label, f"{row.package_minutes} min has no active fare for this vehicle type "
                                             "in the package's dates and scope. Pick one from the fare list.",
                                      key=row.key))
+            elif label == "Promotion Items" and not row.is_free and row.value is not None:
+                errors += _price_errors(spec.promotion_type, row, normal[pair])
     return errors
+
+
+def _price_errors(promotion_type, row, normal):
+    """A promotion row never costs more than a normal ride (owner, 7 Dec 2026):
+    a package price above the lowest normal fare that fits, or an amount off
+    larger than it, is refused."""
+    if promotion_type == PromotionType.PACKAGE_PRICE and row.value > normal:
+        return [_error("Promotion Items", f"Higher than the normal fare (AED {normal:.2f}). A package price must "
+                                          "not cost more than a normal ride.", key=row.key)]
+    if promotion_type == PromotionType.AMOUNT and row.value > normal:
+        return [_error("Promotion Items", f"The discount is more than the normal fare (AED {normal:.2f}).",
+                       key=row.key)]
+    return []
+
+
+def _date_errors(spec, package, company, meta):
+    """Package calendars run from today (owner, 7 Dec 2026): Valid From, Valid
+    To and a slab's single date. A date already saved may stay as it is, so
+    editing an older package is never refused for its past dates."""
+    if spec is None or company is None:
+        return []
+    today = _today(company)
+    errors = []
+    for field, value, saved in (("Valid From", spec.valid_from, package.valid_from if package else None),
+                                ("Valid To", spec.valid_to, package.valid_to if package else None)):
+        if value < today and value != saved:
+            errors.append(_error(field, PAST_DATE))
+    saved = {slab.pk: slab.on_date for slab in package.time_slabs.all()} if package else {}
+    for index, row in enumerate(spec.time_slabs, start=1):
+        if row.on_date and row.on_date < today and saved.get(meta["time_slab_ids"].get(row.key)) != row.on_date:
+            errors.append(_error(f"Time Slab · row {index} · Date", PAST_DATE, key=row.key))
+    return errors
+
+
+PAST_DATE = "Pick a date from today on."
+
+
+def _today(company):
+    """The company's local date -- the earliest a package calendar allows."""
+    return timezone.localdate(timezone=zone_for(company))
 
 
 def _own_ids(meta, package):
@@ -208,7 +263,7 @@ def save_package(user, data):
             context, scope_errors = _context(user, spec, meta, package)
             errors = _issues(parsed.errors) + scope_errors + (_own_ids(meta, package) if spec else [])
             if not scope_errors:
-                errors += _fare_errors(spec, context)
+                errors += _fare_errors(spec, context) + _date_errors(spec, package, context["company"], meta)
             if errors:
                 raise Invalid(errors)
 
@@ -271,9 +326,9 @@ def _write(user, package, context, spec, meta):
     existing_slabs = {r.pk: r for r in package.time_slabs.all()}
     for row in spec.time_slabs:
         slab = existing_slabs.get(meta["time_slab_ids"].get(row.key)) or PackageTimeSlab(package=package)
-        slab.date_mode = row.date_mode
-        slab.specific_date = row.specific_date
-        slab.day = row.day
+        slab.kind = row.kind
+        slab.weekdays = sorted(row.weekdays)
+        slab.on_date = row.on_date
         slab.from_time = row.start
         slab.to_time = row.end
         slab.save()
