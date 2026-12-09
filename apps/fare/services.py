@@ -252,7 +252,7 @@ def _money_or_none(value):
 
 
 def _price_json(price):
-    return {"base_fare": str(price.base_fare), "grace_minutes": price.grace_minutes,
+    return {"base_fare": money.fmt(price.base_fare), "grace_minutes": price.grace_minutes,
             "concurrent_interval_minutes": price.concurrent_interval_minutes,
             "concurrent_fare": _money_or_none(price.concurrent_fare),
             "concurrent_grace_minutes": price.concurrent_grace_minutes}
@@ -280,7 +280,7 @@ def probe(spec, day, minute):
         "block": f"{pricing.hhmm(here.start)} – {pricing.hhmm(here.end)}",
         "also": [{"label": pricing.source_label(s), "reason": reason} for s, reason in found.also],
         "schedule": [{"start": s.start, "end": s.end, "from": pricing.hhmm(s.start), "to": pricing.hhmm(s.end),
-                      "base_fare": str(s.price.base_fare), "source": _source_json(s.source)}
+                      "base_fare": money.fmt(s.price.base_fare), "source": _source_json(s.source)}
                      for s in schedule],
     }
 
@@ -487,7 +487,7 @@ KIND_ORDER = {RuleKind.SINGLE_DATE: 0, RuleKind.SELECTED_DAYS: 1, RuleKind.EVERY
 
 def _device_price(row):
     return {
-        "base_fare": str(row.base_fare), "grace_minutes": row.grace_minutes,
+        "base_fare": money.fmt(row.base_fare), "grace_minutes": row.grace_minutes,
         "concurrent_interval_minutes": row.concurrent_interval_minutes,
         "concurrent_fare": _money_or_none(row.concurrent_fare),
         "concurrent_grace_minutes": row.concurrent_grace_minutes,
