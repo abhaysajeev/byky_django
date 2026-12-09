@@ -27,6 +27,7 @@ from apps.fare.models import (
     RuleKind,
 )
 from apps.fare.package_services import with_children
+from core import money
 from core.enums import ApprovalStatus
 
 # Most specific scope first, as the fare download sends the station's fare first.
@@ -84,19 +85,31 @@ def device_packages(branch, day, *, vehicle_type_id=None):
 
 def _band(package, value):
     """A vehicle count is a whole number; an amount keeps its decimals."""
-    return f"{value.normalize():f}" if package.promotion_for == PromotionFor.QUANTITY else str(value)
+    if package.promotion_for == PromotionFor.QUANTITY:
+        return f"{value.normalize():f}"
+    return money.fmt(value)   # the company's decimals (CR1)
 
 
 def _hhmm(value):
     return value.strftime("%H:%M")
 
 
-def _item_json(row, quantity):
+def _item_value(row, promotion_type):
+    """A percentage is sent as it is stored; an amount or a package price is
+    money in the company's decimals (CR1)."""
+    if row.value is None:
+        return None
+    if promotion_type == PromotionType.PERCENTAGE:
+        return str(row.value)
+    return money.fmt(row.value)
+
+
+def _item_json(row, quantity, promotion_type):
     if row.is_free:
         return {"item_id": row.pk, "vehicle_type_id": row.vehicle_type_id, "package_minutes": row.package_minutes,
                 "value": None, "is_free": True, "free_quantity": int(row.value)}
     return {"item_id": row.pk, "vehicle_type_id": row.vehicle_type_id, "package_minutes": row.package_minutes,
-            "value": None if quantity or row.value is None else str(row.value),
+            "value": None if quantity else _item_value(row, promotion_type),
             "is_free": False, "free_quantity": None}
 
 
@@ -130,7 +143,7 @@ def _package_json(package):
         "include_regular_discounts": package.include_regular_discounts,
         # Free rows (is_free) only when the rental has every non-free item.
         "all_items_mandatory": package.all_items_mandatory,
-        "items": [_item_json(r, quantity) for r in package.items.all()],
+        "items": [_item_json(r, quantity, package.promotion_type) for r in package.items.all()],
         "selectable_free_items": {
             "choose_up_to": package.free_items_selectable_count,
             "items": [{"selectable_item_id": r.pk, "vehicle_type_id": r.vehicle_type_id,

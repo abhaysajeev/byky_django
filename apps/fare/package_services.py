@@ -35,6 +35,7 @@ from apps.fare.models import (
 )
 from apps.fare.scoping import packages_for
 from apps.fleet.scoping import vehicle_types_for
+from core import money
 from core.enums import ApprovalStatus
 from core.timezones import zone_for
 
@@ -130,9 +131,9 @@ def fare_choices(user):
         "locations": sorted({link.branch.location_id for link in f.branch_links.all()}),
         # The normal price, shown under a row's package minutes and the
         # ceiling for its price (owner, 7 Dec 2026).
-        "base_fare": str(f.base_fare), "grace_minutes": f.grace_minutes,
+        "base_fare": money.fmt(f.base_fare), "grace_minutes": f.grace_minutes,
         "concurrent_interval_minutes": f.concurrent_interval_minutes,
-        "concurrent_fare": None if f.concurrent_fare is None else str(f.concurrent_fare),
+        "concurrent_fare": money.fmt(f.concurrent_fare),
         "concurrent_grace_minutes": f.concurrent_grace_minutes,
     } for f in fares]
 

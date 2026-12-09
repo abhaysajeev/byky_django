@@ -33,6 +33,7 @@ from apps.crew.scoping import employees_for
 from apps.portal.permissions import PagePermissionMixin
 from apps.portal.screens import PrivilegeScreenView
 from apps.portal.services import has_permission
+from core import money
 from core.ordering import recent_first
 from core.timezones import day_start_for
 from theme import drawers as theme_drawers
@@ -325,7 +326,7 @@ class BranchListView(CompanyScreenView):
                     "app_payment": branch.accepts_app_payment,
                     "multi_user": branch.is_multi_device,
                     "test_vehicle": branch.allows_test_ride,
-                    "hotel_commission": str(branch.hotel_commission),
+                    "hotel_commission": money.fmt(branch.hotel_commission, money.places_for(branch.company, branch)),
                     "station_no": branch.station_number,
                     "address": branch.address,
                     "latitude": str(branch.latitude or ""),

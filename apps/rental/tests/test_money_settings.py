@@ -74,3 +74,41 @@ def test_the_tablet_is_told_the_setting(world, shop, two_decimals):
     assert reply["money"] == {"decimal_places": 2, "round_off_mode": "upward", "round_off_step": "0.25"}
     assert (reply["device_settings"]["round_off_mode"], reply["device_settings"]["round_off_step"]) == (
         "upward", "0.25")
+
+
+# The order-request replies and settle refusals (audit 9 Dec 2026: an amount
+# discount, advance_paid and the expected discount went out with 3 decimals).
+booked = rq.booked
+
+
+def test_request_replies_use_the_companys_decimals(client, token, manager, two_decimals, booked):
+    rq.approved(client, token, manager, booked, "amount", "15")
+
+    [row] = call(client, rq.LIST, {}, token=manager).json()["data"]["requests"]
+
+    assert (row["discount_value"], row["order"]["advance_paid"]) == ("15.00", "100.00")
+
+
+def test_an_unapplied_discount_is_named_in_the_companys_decimals(client, token, manager, shop, two_decimals,
+                                                                 booked):
+    rq.approved(client, token, manager, booked, "amount", "15")
+    return_all(client, token, booked)
+
+    body = call(client, SETTLE, bill(booked, shop), token=token).json()
+
+    assert (body["code"], body["data"]["discount_value"]) == ("approved_discount_not_applied", "15.00")
+    assert "discount_amount 15.00)" in body["message"]
+
+
+def test_a_mismatched_discount_is_named_in_the_companys_decimals(client, token, manager, shop, two_decimals,
+                                                                 booked):
+    request_id = rq.approved(client, token, manager, booked, "amount", "15")
+    return_all(client, token, booked)
+
+    body = call(client, SETTLE, bill(booked, shop, tax_amount="4.76", net_amount="100.00", payments=[],
+                                     manager_discount={"request_sync_id": request_id, "discount_amount": "10.00"}),
+                token=token).json()
+
+    assert body["code"] == "discount_mismatch", body
+    assert (body["data"]["discount_value"], body["data"]["discount_amount"]) == ("15.00", "15.00")
+    assert body["message"].endswith("discount_amount must be 15.00.")
