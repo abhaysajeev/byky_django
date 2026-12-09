@@ -1,5 +1,6 @@
 {% extends layout_path %}
 {% load static %}
+{% load money %}
 
 {% block title %}Fares - Fare &amp; Packages{% endblock title %}
 
@@ -147,7 +148,7 @@
               {{ f.validity }}
               <div class="scr-contact-sub">{{ f.period }}</div>
             </td>
-            <td style="text-align:right">{{ f.base_fare }}</td>
+            <td style="text-align:right">{{ f.base_fare|money }}</td>
             <td>
               {% if f.rules or f.seasons %}
               {{ f.rules }} price{{ f.rules|pluralize }}{% if f.seasons %} · {{ f.seasons }} season{{ f.seasons|pluralize }}{% endif %}

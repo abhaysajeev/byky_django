@@ -213,7 +213,7 @@ _PACKAGES_SAMPLE = {
             "promotion_type": "package_price",
             "include_regular_discounts": True,
             "all_items_mandatory": False,
-            "items": [{"item_id": 31, "vehicle_type_id": 58, "package_minutes": 15, "value": "22.500",
+            "items": [{"item_id": 31, "vehicle_type_id": 58, "package_minutes": 15, "value": "22.50",
                        "is_free": False, "free_quantity": None}],
             "selectable_free_items": None, "time_slabs": [], "free_items": None, "free_item_note": "",
         },

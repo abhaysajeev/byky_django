@@ -49,7 +49,7 @@
         <td>{{ l.extra_rate }}</td>
         <td>{{ l.returned }}</td>
         <td>{{ l.duration }}</td>
-        <td>{{ l.amount }}</td>
+        <td>{{ l.amount|money }}</td>
       </tr>
       {% empty %}
       <tr><td colspan="7">No vehicles billed</td></tr>

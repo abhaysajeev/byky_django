@@ -107,7 +107,13 @@ def _value(req):
         return None
     if req.discount_type == DiscountType.PERCENT:
         return str(req.discount_value.quantize(Decimal("0.01")))
-    return str(req.discount_value)
+    return _money(req.discount_value)   # the company's decimals (CR1)
+
+
+def _shown(field, value):
+    """An expected settle figure as text: an amount in the company's decimals
+    (CR1), a percentage as it is."""
+    return _money(value) if field == "discount_amount" else str(value)
 
 
 def request_json(req, zone):
@@ -763,7 +769,7 @@ def _order_block(order, zone, now):
         **_display(order),
         "customer_name": order.customer_name, "customer_mobile": order.customer_mobile,
         "booked_at": _local(order.booked_at, zone),
-        "advance_paid": str(order.paid_amount) if counts(order) else _money(Decimal("0")),
+        "advance_paid": _money(order.paid_amount) if counts(order) else _money(Decimal("0")),
         "net_amount": _money(order.net_amount) if counts(order) else None,
         **_billing(order, zone),
         # Who booked it and when, beside who settled it (owner, 13 Nov 2026) --
@@ -969,7 +975,7 @@ def check_at_settle(order, values):
             message = "This order is approved as complimentary: send it as complimentary (net 0)."
         else:
             field, value = expected_discount(approved, values["subtotal"])
-            message = f"This order has an approved discount: send it as {block} ({field} {value})."
+            message = f"This order has an approved discount: send it as {block} ({field} {_shown(field, value)})."
         raise OrderRefused(code, message, data={
             "request_sync_id": str(approved.pk), "kind": approved.kind,
             "discount_type": approved.discount_type or None, "discount_value": _value(approved),
@@ -993,8 +999,8 @@ def check_at_settle(order, values):
     if block.get(field) != value:
         raise OrderRefused(
             "discount_mismatch", f"The approved discount is {req.get_discount_type_display().lower()} "
-            f"{_value(req)}: {field} must be {value}.",
-            data={"discount_type": req.discount_type, "discount_value": _value(req), field: str(value)},
+            f"{_value(req)}: {field} must be {_shown(field, value)}.",
+            data={"discount_type": req.discount_type, "discount_value": _value(req), field: _shown(field, value)},
         )
     return req
 

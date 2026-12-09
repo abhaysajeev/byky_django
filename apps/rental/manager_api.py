@@ -301,14 +301,14 @@ RFID, ignoring case). Paged: `page` (from 1), `page_size` (default 500, up to
 
 # -- Collections ----------------------------------------------------------------------
 
-_TOTAL ={"orders": 1033, "net_amount": "45210.250", "credit_notes": "120.000"}
+_TOTAL ={"orders": 1033, "net_amount": "45210.25", "credit_notes": "120.00"}
 _BY_STATE_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08",
     "states": [
-        {"state_id": 2, "code": "DXB", "name": "Dubai", "orders": 412, "net_amount": "18450.500",
-         "credit_notes": "70.000"},
-        {"state_id": 9, "code": "FUJ", "name": "Fujairah", "orders": 0, "net_amount": "0.000",
-         "credit_notes": "0.000"},
+        {"state_id": 2, "code": "DXB", "name": "Dubai", "orders": 412, "net_amount": "18450.50",
+         "credit_notes": "70.00"},
+        {"state_id": 9, "code": "FUJ", "name": "Fujairah", "orders": 0, "net_amount": "0.00",
+         "credit_notes": "0.00"},
     ],
     "total": _TOTAL,
 }
@@ -316,11 +316,11 @@ _NO_FILTER = {"branch_id": None, "category_id": None, "vehicle_type_id": None}
 _BY_BRANCH_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08", "state_id": 2, **_NO_FILTER,
     "branches": [
-        {"branch_id": 7, "code": "CPG1", "name": "Creek Park Gate 1", "orders": 128, "net_amount": "5320.000",
-         "credit_notes": "0.000", "card_payment": "2200.000", "cash_payment": "3120.000"},
+        {"branch_id": 7, "code": "CPG1", "name": "Creek Park Gate 1", "orders": 128, "net_amount": "5320.00",
+         "credit_notes": "0.00", "card_payment": "2200.00", "cash_payment": "3120.00"},
     ],
-    "total": {"orders": 412, "net_amount": "18450.500", "credit_notes": "70.000",
-              "total_card_payment": "7350.250", "total_cash_payment": "11100.250"},
+    "total": {"orders": 412, "net_amount": "18450.50", "credit_notes": "70.00",
+              "total_card_payment": "7350.25", "total_cash_payment": "11100.25"},
 }
 _BY_STATE_AND_BRANCH_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08", "state_id": None, **_NO_FILTER,
@@ -330,16 +330,16 @@ _BY_STATE_AND_BRANCH_SAMPLE = {
         {"state_id": 1, "code": "AUH", "name": "Abu Dhabi",
          "branches": [
              {"branch_id": 3, "code": "ADC1", "name": "Abu Dhabi Corniche 1", "orders": 96,
-              "net_amount": "4100.000", "credit_notes": "50.000", "card_payment": "1500.000",
-              "cash_payment": "2600.000"},
+              "net_amount": "4100.00", "credit_notes": "50.00", "card_payment": "1500.00",
+              "cash_payment": "2600.00"},
          ],
-         "summary": {"orders": 96, "net_amount": "4100.000", "credit_notes": "50.000",
-                     "total_card_payment": "1500.000", "total_cash_payment": "2600.000"}},
+         "summary": {"orders": 96, "net_amount": "4100.00", "credit_notes": "50.00",
+                     "total_card_payment": "1500.00", "total_cash_payment": "2600.00"}},
     ],
-    "total": {"orders": 508, "net_amount": "22550.500", "credit_notes": "120.000",
-              "total_card_payment": "8850.250", "total_cash_payment": "13700.250"},
+    "total": {"orders": 508, "net_amount": "22550.50", "credit_notes": "120.00",
+              "total_card_payment": "8850.25", "total_cash_payment": "13700.25"},
 }
-_SHARE_TOTAL = {"orders": 40, "net_amount": "1800.000", "credit_notes": None,
+_SHARE_TOTAL = {"orders": 40, "net_amount": "1800.00", "credit_notes": None,
                 "total_card_payment": None, "total_cash_payment": None}
 _BY_SHARE_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08", "state_id": None, "branch_id": None,
@@ -348,7 +348,7 @@ _BY_SHARE_SAMPLE = {
         {"state_id": 2, "code": "DXB", "name": "Dubai",
          "branches": [
              {"branch_id": 7, "code": "CPG1", "name": "Creek Park Gate 1", "orders": 40,
-              "net_amount": "1800.000", "credit_notes": None, "card_payment": None, "cash_payment": None},
+              "net_amount": "1800.00", "credit_notes": None, "card_payment": None, "cash_payment": None},
          ],
          "summary": _SHARE_TOTAL},
     ],
@@ -450,9 +450,9 @@ _ORDER_SAMPLE = {
     "station_name": "Creek Park Gate 1", "customer_name": "Ahmed Al Mansoori", "customer_mobile": "971501234567",
     "booked_at": "2026-10-08 08:58:10", "start_time": "2026-10-08 09:00:00", "end_time": "2026-10-08 11:00:00",
     "duration_minutes": 120, "order_status": "partially_received",
-    "order_status_label": "Partially Received", "amount": "250.000",
-    "advance_paid": "100.000", "invoice_no": None,
-    "credit_note": {"credit_note_no": "ABCO1105700000004CN", "status": "approved", "net_amount": "20.000"},
+    "order_status_label": "Partially Received", "amount": "250.00",
+    "advance_paid": "100.00", "invoice_no": None,
+    "credit_note": {"credit_note_no": "ABCO1105700000004CN", "status": "approved", "net_amount": "20.00"},
     "vehicles": [
         {"vehicle_id": 104, "vehicle_name": "QUAD-04", "vehicle_type_id": 6, "vehicle_type": "Quad",
          "vehicle_status": "running",
@@ -462,7 +462,7 @@ _ORDER_SAMPLE = {
          "start_time": "2026-10-08 09:00:00", "end_time": "2026-10-08 10:05:00", "minutes": 65},
     ],
     "payments": [
-        {"mode": "Cash", "kind": "advance", "amount": "100.000", "reference_no": "",
+        {"mode": "Cash", "kind": "advance", "amount": "100.00", "reference_no": "",
          "paid_at": "2026-10-08 08:58:10"},
     ],
 }
@@ -582,8 +582,8 @@ _CREDIT_NOTE_ROW = {
     "credit_note_id": "01a1013d-fa97-7179-93ae-3ae25842f1ce", "status": "pending", "source": "device",
     "credit_note_no": None,
     "order": {"order_id": "01923e1c-0a11-7b22-8c33-d4e5f6a7b8c9", "order_no": "ADC1019000231",
-              "customer_name": "Ahmed Al Mansoori", "customer_mobile": "971501234567", "net_amount": "100.000"},
-    "invoice": {"invoice_no": "ADC1019000231", "net_amount": "100.000"},
+              "customer_name": "Ahmed Al Mansoori", "customer_mobile": "971501234567", "net_amount": "100.00"},
+    "invoice": {"invoice_no": "ADC1019000231", "net_amount": "100.00"},
     "branch_id": 3, "station": "Abu Dhabi Corniche 1",
     "requested_by": "Rashed", "requested_at": "2026-10-08 17:05:00", "reason": "Bike broke down after 10 min",
     "net_amount": None, "tax_amount": None, "taxable_amount": None,
@@ -591,7 +591,7 @@ _CREDIT_NOTE_ROW = {
 }
 _CREDIT_NOTE_ISSUED = {
     **_CREDIT_NOTE_ROW, "status": "approved", "credit_note_no": "ADC1019000231CN",
-    "net_amount": "40.000", "tax_amount": "1.905", "taxable_amount": "38.095",
+    "net_amount": "40.00", "tax_amount": "1.91", "taxable_amount": "38.10",
     "decided_by": "Sara K", "decided_channel": "manager", "decided_at": "2026-10-08 17:20:00",
     "decision_remark": "Refund for the broken bike",
 }
@@ -604,7 +604,7 @@ _CLAIM_ROW = {
     "card_photo_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=display",
     "card_photo_thumb_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=thumb",
     "discount_percent": "20.00", "fare_basis": "base",
-    "bill_amount": "100.000", "discount_amount": "20.000", "net_amount": "80.000",
+    "bill_amount": "100.00", "discount_amount": "20.00", "net_amount": "80.00",
     "branch_id": 3, "station": "Abu Dhabi Corniche 1",
     "requested_by": "Rashed", "requested_at": "2026-10-08 16:50:00",
     "decided_by": None, "decided_channel": None, "decided_at": None, "remarks": "",
