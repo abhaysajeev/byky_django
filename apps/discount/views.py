@@ -27,6 +27,7 @@ from apps.portal.services import has_permission
 from apps.rental import order_status
 from apps.rental.counted import counted
 from apps.rental.models import OrderItemStatus, OrderStatus
+from core import money
 from core.ordering import recent_first
 from core.timezones import zone_for
 from theme import drawers as theme_drawers
@@ -464,6 +465,7 @@ class RedemptionExport(DiscountScreenView):
     def get(self, request, *args, **kwargs):
         claims, zone = _redemptions(request)
         writer = csv.writer(_Echo())
+        places = money.current_places()     # read now: the rows stream after the request ends
 
         def rows():
             yield "﻿"
@@ -472,7 +474,7 @@ class RedemptionExport(DiscountScreenView):
                 yield writer.writerow([
                     c.redeemed_at.astimezone(zone).strftime("%Y-%m-%d %H:%M"), c.customer_name, c.mobile_full,
                     c.card_type.name, c.card_grade.name, c.card_number, c.discount_percent,
-                    c.get_fare_basis_display(), _order_no(c.order), c.bill_amount if c.bill_amount is not None else "",
+                    c.get_fare_basis_display(), _order_no(c.order), money.fmt(c.bill_amount, places) if c.bill_amount is not None else "",
                     c.branch.name if c.branch_id else "",
                     c.requested_by.display_name if c.requested_by_id else "",
                     c.decided_by.display_name if c.decided_by_id else "",

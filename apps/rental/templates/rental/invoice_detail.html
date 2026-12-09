@@ -145,7 +145,7 @@
             <td class="scr-state">{{ p.mode }}</td>
             <td class="scr-state">{{ p.kind|capfirst }}</td>
             <td class="scr-state">{{ p.reference_no|default:"—" }}</td>
-            <td class="scr-state"><b>AED {% if p.kind == "refund" %}−{% endif %}{{ p.amount }}</b></td>
+            <td class="scr-state"><b>AED {% if p.kind == "refund" %}−{% endif %}{{ p.amount|money }}</b></td>
           </tr>
           {% empty %}
           <tr><td colspan="4" style="padding:0"><div class="scr-empty"><div><div class="scr-empty-title">No payments</div></div></div></td></tr>

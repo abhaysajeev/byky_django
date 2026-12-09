@@ -650,7 +650,7 @@ def _book(session, values, reply_for, *, replay=False):
     order.refresh_from_db()        # paid_amount, balance_due, payment_status: computed by the database
     event = {
         "action": OrderAction.BOOK, "happened_at": values["booked_at"], "device": device, "user": user,
-        "detail": {"items": len(items_input), "advance": str(sum(p["amount"] for p in payments_input))},
+        "detail": {"items": len(items_input), "advance": money.fmt(sum(p["amount"] for p in payments_input))},
     }
     return order, event, reply_for(order)
 
@@ -770,7 +770,8 @@ def return_item(session, values, request_data, reply_for):
         if values["total_amount"] != item.base_fare + values["overtime_amount"]:
             raise OrderRefused(
                 "amount_mismatch",
-                f"total_amount must be base_fare {item.base_fare} + overtime_amount {values['overtime_amount']}.",
+                f"total_amount must be base_fare {money.fmt(item.base_fare)} + "
+                f"overtime_amount {money.fmt(values['overtime_amount'])}.",
             )
         item.status, item.end_time = OrderItemStatus.RETURNED, values["returned_at"]
         item.return_pending_at = None           # its parked return, if any, is recorded now
@@ -781,8 +782,8 @@ def return_item(session, values, request_data, reply_for):
         event = {
             "action": OrderAction.RETURN, "item": item, "happened_at": values["returned_at"],
             "device": session.device, "user": session.user,
-            "detail": {"run_minutes": item.run_minutes, "overtime_amount": str(item.overtime_amount),
-                       "total_amount": str(item.total_amount)},
+            "detail": {"run_minutes": item.run_minutes, "overtime_amount": money.fmt(item.overtime_amount),
+                       "total_amount": money.fmt(item.total_amount)},
         }
         return order, event, reply_for(order)
 
@@ -814,7 +815,7 @@ def add_item(session, values, request_data, reply_for, *, replay=False):
         event = {
             "action": OrderAction.ADD, "new_item": line, "happened_at": values["added_at"],
             "device": session.device, "user": session.user,
-            "detail": {"vehicle_id": line.vehicle_id, "advance": str(sum(p["amount"] for p in payments))},
+            "detail": {"vehicle_id": line.vehicle_id, "advance": money.fmt(sum(p["amount"] for p in payments))},
         }
         return order, event, reply_for(order)
 
@@ -928,7 +929,7 @@ def record_payments(session, values, request_data, reply_for):
         event = {
             "action": OrderAction.PAYMENT, "happened_at": entries[0]["paid_at"],
             "device": session.device, "user": session.user,
-            "detail": {"kind": kind, "total": str(sum(p["amount"] for p in entries)), "count": len(entries)},
+            "detail": {"kind": kind, "total": money.fmt(sum(p["amount"] for p in entries)), "count": len(entries)},
         }
         return order, event, reply_for(order)
 
@@ -993,7 +994,7 @@ def settle_order(session, values, request_data, reply_for):
         if values["net_amount"] != expected_net:
             raise OrderRefused(
                 "amount_mismatch",
-                f"net_amount must be subtotal - discount_amount + rounding_adjustment = {expected_net} "
+                f"net_amount must be subtotal - discount_amount + rounding_adjustment = {money.fmt(expected_net)} "
                 f"(VAT is included in the fares, not added).",
             )
         if not free and card_amount + manager_amount > values["subtotal"] and (
@@ -1040,13 +1041,13 @@ def settle_order(session, values, request_data, reply_for):
         if order.amount_refunded > order.amount_received:
             raise OrderRefused(
                 "refund_exceeds_received",
-                f"Refunded {order.amount_refunded} but only {order.amount_received} was received.",
+                f"Refunded {money.fmt(order.amount_refunded)} but only {money.fmt(order.amount_received)} was received.",
             )
         if order.paid_amount > values["net_amount"]:
             raise OrderRefused(
                 "overpaid",
-                f"Paid {order.paid_amount} against a bill of {values['net_amount']}: "
-                f"refund the extra {order.paid_amount - values['net_amount']}.",
+                f"Paid {money.fmt(order.paid_amount)} against a bill of {money.fmt(values['net_amount'])}: "
+                f"refund the extra {money.fmt(order.paid_amount - values['net_amount'])}.",
             )
 
         order.subtotal, order.tax_percentage = values["subtotal"], values["tax_percentage"]
@@ -1080,7 +1081,7 @@ def settle_order(session, values, request_data, reply_for):
         event = {
             "action": OrderAction.SETTLE, "happened_at": values["settled_at"],
             "device": session.device, "user": session.user,
-            "detail": {"net_amount": str(order.net_amount), "discount_amount": str(order.discount_amount),
+            "detail": {"net_amount": money.fmt(order.net_amount), "discount_amount": money.fmt(order.discount_amount),
                        "payments": len(payments)},
         }
         return order, event, reply_for(order)
@@ -1179,7 +1180,7 @@ def issue_invoice(order, billed_items, session, *, at, discount_source="", star_
         rounding_adjustment=order.rounding_adjustment, net_amount=order.net_amount, star_rating=star_rating,
         rating_remarks=rating_remarks or "",
         payments=[
-            {"mode": payment.mode.name, "kind": payment.kind, "amount": str(payment.amount),
+            {"mode": payment.mode.name, "kind": payment.kind, "amount": money.fmt(payment.amount),
              "reference_no": payment.reference_no}
             for payment in order.payments.select_related("mode").order_by("paid_at", "created_on")
         ],
