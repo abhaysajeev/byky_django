@@ -295,7 +295,33 @@
   // The report runs on Apply (or Enter in any filter), never on each change: a
   // date-time input fires a change per part edited, and a report is heavy.
   // A change only re-narrows the dependent dropdowns and the More filters count.
-  form.addEventListener('submit', function (e) { e.preventDefault(); load(1); });
+  // The daily time window (owner, 10 Dec 2026) needs both ends: with only one,
+  // say so, open More filters at the empty one and do not run the report.
+  function halfWindow() {
+    var times = $$('[data-rpt-time]', form);
+    var filled = times.filter(function (i) { return (i.value || '').trim(); });
+    if (!filled.length || filled.length === times.length) return null;
+    return times.filter(function (i) { return !(i.value || '').trim(); })[0];
+  }
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var empty = halfWindow();
+    if (empty) {
+      var panel = $('[data-rpt-more-panel]');
+      var toggle = $('[data-rpt-more]');
+      if (panel && panel.hidden) {
+        panel.hidden = false;
+        if (toggle) toggle.setAttribute('aria-expanded', 'true');
+      }
+      message.textContent = 'Fill in both From time and To time, or clear both.';
+      message.hidden = false;
+      empty.focus();
+      return;
+    }
+    message.hidden = true;
+    load(1);
+  });
   form.addEventListener('change', function (e) {
     if (e.target.matches('select')) cascadeAll();
     countMore();

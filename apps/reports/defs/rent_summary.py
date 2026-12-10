@@ -47,7 +47,7 @@ class RentSummary(Report):
     # matches, and shows its whole amounts (as Consolidated). No customer or
     # order filters: Rent Details has those.
     filters = ("state", "branch", "cashier", "device", "payment_mode", "discount", "category",
-               "vehicle_type")
+               "vehicle_type", "time_from", "time_to")
     unit = ("branch-day", "branch-days")
     empty = "No orders were settled in this range."
     description = "Settled orders per day and branch, by state, with how they were paid."
@@ -57,6 +57,8 @@ class RentSummary(Report):
         # a cancelled order's (voided) invoice counts nowhere -- apps/rental/counted.py
         invoices = common.place(counted(invoices_for(ctx.user)).filter(issued_at__gte=f.since, issued_at__lt=f.until), f)
         invoices = common.cashier(invoices, f)
+        # The time window checks the booking time (owner, 10 Dec 2026), not the issue time.
+        invoices = common.time_window(invoices, f, "order__booked_at")
         if f.any_vehicle:
             invoices = invoices.filter(Exists(OrderItem.objects.filter(common.vehicle_q(f),
                                                                        order=OuterRef("order"))))

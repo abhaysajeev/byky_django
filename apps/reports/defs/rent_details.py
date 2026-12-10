@@ -109,7 +109,7 @@ class RentDetails(Report):
     sheet_title = "Rent Details Report"
     page_code = "reports.rent_details"
     filters = ("state", "branch", "cashier", "category", "vehicle_type", "customer", "phone", "order_no",
-               "vehicle_no", "status")
+               "vehicle_no", "status", "time_from", "time_to")
     # The eight order statuses (owner, 3 Nov 2026), then three bill filters.
     statuses = (*order_status.CHOICES, ("complimentary", "Complimentary"),
                 ("direct_rent", "Direct Rent"), ("discounted", "Discounted"))
@@ -120,6 +120,7 @@ class RentDetails(Report):
     def orders(self, ctx):
         f = ctx.f
         qs = orders_for(ctx.user).filter(booked_at__gte=f.since, booked_at__lt=f.until)
+        qs = common.time_window(qs, f, "booked_at")
         qs = common.customer(common.cashier(common.place(qs, f), f, order=""), f, order="")
         if f.any_vehicle:
             qs = qs.filter(Exists(OrderItem.objects.filter(common.vehicle_q(f), order=OuterRef("pk"))))
