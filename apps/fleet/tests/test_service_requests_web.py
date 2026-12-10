@@ -122,3 +122,19 @@ def test_the_warehouse_filter_and_the_erpnext_column(client, office, world, toke
     assert row["erp"] == {"label": "Sending to ERPNext", "badge": "pending"}
     assert next(r for r in every if r["request_no"] != sent.request_no)["erp"] is None
     assert b"Raise Warehouse Service" in only.content and b"Frame cracked" in only.content
+
+
+def test_the_list_and_the_detail_load_their_own_scripts(client, office, world, token, shop):
+    """The detail page's Approve / Reject / Back in service buttons live in
+    byky-service-request.js; the list's drawer in byky-service-request-list.js
+    (10 Dec 2026: one file once replaced the other and the buttons stopped)."""
+    from django.conf import settings
+
+    row = reports.reported(client, token, reports.vehicle_report(shop["mo41"]))
+    listed = office.get(LIST).content.decode()
+    detail = office.get(f"/fleet/service-request/{row['request_sync_id']}/").content.decode()
+
+    assert "js/byky-service-request-list.js" in listed and "js/byky-service-request.js" not in listed
+    assert "js/byky-service-request.js" in detail
+    script = (settings.BASE_DIR / "static/js/byky-service-request.js").read_text()
+    assert "data-sr-go" in script and "drawerServiceRequest" not in script
