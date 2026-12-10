@@ -11,14 +11,16 @@
 {% block page_js %}
 {{ block.super }}
 <script src="{% static 'js/byky-screen.js' %}"></script>
+<script src="{% static 'js/byky-service-request.js' %}"></script>
 {% endblock page_js %}
 
 {% block content %}
 {% comment %}
-Vehicles and station assets reported from the tablet. Pending first, oldest at
+Vehicles and station assets reported from the tablet, plus warehouse service
+raised here (approved at once and sent to ERPNext). Pending first, oldest at
 the top; the row opens its page (apps/fleet/maintenance_views.py).
 {% endcomment %}
-<div class="scr">
+<div class="scr" data-service-requests data-vehicles-url="{{ vehicles_url }}">
 
   <div class="scr-head">
     <div>
@@ -28,8 +30,16 @@ the top; the row opens its page (apps/fleet/maintenance_views.py).
         <b>Service &amp; Maintenance</b>
       </div>
       <h1 class="scr-title">Service &amp; Maintenance</h1>
-      <p class="scr-sub">Vehicles and station assets reported from the tablet. Each stays under maintenance until it is rejected or back in service.</p>
+      <p class="scr-sub">Vehicles and station assets reported from the tablet or raised here for warehouse service. Each stays under maintenance until it is rejected or back in service.</p>
     </div>
+    {% if perm.approve %}
+    <div class="scr-head-actions">
+      <button type="button" class="scr-btn-primary" data-scr-open="service_request:add">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
+        Raise Warehouse Service
+      </button>
+    </div>
+    {% endif %}
   </div>
 
   <div class="scr-tiles">
@@ -60,6 +70,10 @@ the top; the row opens its page (apps/fleet/maintenance_views.py).
         <option value="vehicle"{% if params.target == "vehicle" %} selected{% endif %}>Vehicles</option>
         <option value="asset"{% if params.target == "asset" %} selected{% endif %}>Assets</option>
       </select>
+      <select name="warehouse" class="scr-input scr-list-select" aria-label="Warehouse service">
+        <option value="">All requests</option>
+        <option value="1"{% if params.warehouse == "1" %} selected{% endif %}>Needs warehouse service</option>
+      </select>
       <select name="state" class="scr-input scr-list-select" aria-label="Emirate">
         <option value="">All emirates</option>
         {% for s in states %}<option value="{{ s.id }}"{% if params.state == s.id|stringformat:"s" %} selected{% endif %}>{{ s.name }}</option>{% endfor %}
@@ -83,18 +97,20 @@ the top; the row opens its page (apps/fleet/maintenance_views.py).
             <th>Issue</th>
             <th>Out of service</th>
             <th>Status</th>
+            <th>ERPNext</th>
             <th class="scr-th-actions"></th>
           </tr>
         </thead>
         <tbody>
           {% for r in rows %}
           <tr class="scr-mon-row" data-scr-href="{{ r.detail_url }}">
-            <td><a class="scr-mon-time" href="{{ r.detail_url }}">{{ r.request_no }}<span>{{ r.requested_at|date:"d M Y, H:i" }}{% if r.requested_by %} · {{ r.requested_by }}{% endif %}</span></a></td>
+            <td><a class="scr-mon-time" href="{{ r.detail_url }}">{{ r.request_no }}<span>{{ r.requested_at|date:"d M Y, H:i" }}{% if r.requested_by %} · {{ r.requested_by }}{% endif %}{% if r.web %} · web{% endif %}</span></a></td>
             <td><div class="scr-co-name">{{ r.target.name }}</div><div class="scr-contact-sub">{{ r.target.kind }} · {{ r.target.code }}</div></td>
             <td class="scr-state">{{ r.station }}</td>
             <td class="scr-state">{{ r.issue|truncatechars:60 }}{% if r.warehouse %}<div class="scr-contact-sub">Needs warehouse service{% if r.status == "approved" %} · not rentable{% endif %}</div>{% endif %}</td>
             <td class="scr-state">{{ r.out_for|default:"—" }}</td>
             <td>{% include "fleet/partials/service_status.html" with status=r.status %}</td>
+            <td>{% if r.erp %}<span class="scr-badge scr-badge-{{ r.erp.badge }}"><i></i>{{ r.erp.label }}</span>{% else %}<span class="scr-state">—</span>{% endif %}</td>
             <td>
               <div class="scr-row-actions">
                 <a class="scr-icon-btn" href="{{ r.detail_url }}" title="View request" aria-label="View {{ r.request_no }}">
@@ -104,7 +120,7 @@ the top; the row opens its page (apps/fleet/maintenance_views.py).
             </td>
           </tr>
           {% empty %}
-          <tr><td colspan="7" style="padding:0"><div class="scr-empty"><div><div class="scr-empty-title">{% if filtered %}No {{ tab_label|lower }} requests match{% else %}No {{ tab_label|lower }} requests{% endif %}</div><p class="scr-empty-sub">Operators report a vehicle or a station asset from the tablet.</p></div></div></td></tr>
+          <tr><td colspan="8" style="padding:0"><div class="scr-empty"><div><div class="scr-empty-title">{% if filtered %}No {{ tab_label|lower }} requests match{% else %}No {{ tab_label|lower }} requests{% endif %}</div><p class="scr-empty-sub">Operators report a vehicle or a station asset from the tablet{% if perm.approve %}; Raise Warehouse Service sends a vehicle to the warehouse from here{% endif %}.</p></div></div></td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -114,4 +130,10 @@ the top; the row opens its page (apps/fleet/maintenance_views.py).
   </div>
 
 </div>
+
+{% if perm.approve %}
+{% include "byky/partials/drawer.html" with save_url=save_url_service_request spec=drawer_service_request module_label="Inventory · Service & Maintenance" %}
+{% include "byky/partials/confirm_modal.html" %}
+{% include "byky/partials/message_modal.html" %}
+{% endif %}
 {% endblock %}
