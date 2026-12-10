@@ -105,3 +105,76 @@ def test_clear_goes_back_to_the_business_day_not_the_opened_range(web, settled):
     page = web.get("/reports/rent-summary/", {"from": "2026-10-02T00:00", "to": "2026-10-02T23:59"}).content.decode()
     assert 'value="2026-10-02T00:00"' in page
     assert 'data-default="2026-10-02T00:00"' not in page
+
+
+# -- Daily time window on the booking time (owner, 10 Dec 2026) ---------------------------
+
+
+def _booked(world, *times):
+    """Move orders 231, 232, 233 (in order) to these local booking times: (day, "HH:MM[:SS]")."""
+    import datetime
+
+    from apps.rental.models import Order
+    from core.timezones import zone_for
+
+    zone = zone_for(world["company"])
+    for no, (day, clock) in zip(("231", "232", "233"), times, strict=False):
+        parts = [int(x) for x in clock.split(":")]
+        when = datetime.datetime(2026, 10, day, *parts, tzinfo=zone)
+        Order.objects.filter(order_no__endswith=no).update(booked_at=when)
+
+
+TWO_DAYS = {"from": "2026-10-02T00:00", "to": "2026-10-03T23:59"}
+
+
+def test_the_window_keeps_bookings_inside_it_on_every_day(web, world, mixed):
+    _booked(world, (2, "10:00"), (3, "12:00:59"), (2, "12:01"))
+
+    window = {**TWO_DAYS, "time_from": "10:00", "time_to": "12:00"}
+
+    assert orders(data(web, "consolidated", **window)) == 2            # 10:00 day 1, 12:00:59 day 2
+    assert data(web, "rent-details", **window)["count"] == 2
+    assert orders(data(web, "consolidated", **TWO_DAYS)) == 3          # no window: all three
+
+
+def test_an_overnight_window_runs_past_midnight(web, world, mixed):
+    _booked(world, (2, "23:30"), (3, "01:15"), (2, "12:00"))
+
+    d = data(web, "consolidated", **TWO_DAYS, time_from="22:00", time_to="02:00")
+
+    assert orders(d) == 2
+    assert data(web, "rent-details", **TWO_DAYS, time_from="22:00", time_to="02:00")["count"] == 2
+
+
+def test_half_a_window_is_ignored(web, world, mixed):
+    _booked(world, (2, "10:00"), (2, "15:00"), (2, "20:00"))
+
+    d = data(web, "consolidated", time_from="09:00")
+
+    assert orders(d) == 3 and not any("Time window" in part for part in d["scope"])
+
+
+def test_rent_summary_windows_the_booking_time_not_the_invoice_time(web, world, settled):
+    _booked(world, (2, "09:00"))                                       # invoiced 17:13 the same day
+
+    assert data(web, "rent-summary", time_from="08:30", time_to="09:30")["count"] == 1
+    assert data(web, "rent-summary", time_from="17:00", time_to="18:00")["count"] == 0
+
+
+def test_the_window_is_in_the_scope_line_and_the_export(web, world, settled):
+    _booked(world, (2, "09:00"))
+
+    d = data(web, "rent-summary", time_from="22:00", time_to="02:00")
+    export = web.get("/reports/rent-summary/export/", {"from": "2026-10-02T00:00", "to": "2026-10-02T23:59",
+                                                        "time_from": "22:00", "time_to": "02:00"})
+
+    assert "Time window : 22:00 – 02:00" in d["scope"]
+    assert "time_from=22%3A00" in d["query"] and export.status_code == 200
+
+
+def test_the_time_fields_are_in_more_filters_with_their_values(web, world, settled):
+    html = web.get("/reports/rent-summary/", {"time_from": "22:00", "time_to": "02:00"}).content.decode()
+
+    start = html.index("data-rpt-more-panel")
+    more = html[start:html.index("</form>", start)]
+    assert more.count('type="time"') == 2 and 'value="22:00"' in more and 'value="02:00"' in more
