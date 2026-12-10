@@ -208,6 +208,32 @@ class CustomerBlockLog(TimeStampedModel):
         return f"{self.customer} {self.get_action_display().lower()} {self.at:%Y-%m-%d}"
 
 
+class CustomerNameChange(TimeStampedModel):
+    """Every rename of a customer from the operator app (owner, 10 Dec 2026),
+    old and new name side by side. A log for debugging: never edited, shown on
+    no screen. Who did it is created_by; `at` is when. Only the customer record
+    changes -- orders and invoices keep the name they were saved with."""
+
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="name_changes")
+    company = models.ForeignKey("company.Company", on_delete=models.PROTECT, related_name="+")
+    old_first_name = models.CharField(max_length=100)
+    old_last_name = models.CharField(max_length=100, blank=True)
+    new_first_name = models.CharField(max_length=100)
+    new_last_name = models.CharField(max_length=100, blank=True)
+    # The tablet and station it was changed from.
+    device = models.ForeignKey("devices.Device", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    branch = models.ForeignKey("company.Branch", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    at = models.DateTimeField()
+
+    class Meta:
+        db_table = "customer_name_change"
+        ordering = ["-at", "-id"]
+        indexes = [models.Index(fields=["company", "-at"]), models.Index(fields=["customer"])]
+
+    def __str__(self):
+        return f"{self.customer_id}: {self.old_first_name} -> {self.new_first_name} {self.at:%Y-%m-%d}"
+
+
 # --- Order ---------------------------------------------------------------------
 #
 # The design is order_lifecycle_design.md (section 4). Traced against the

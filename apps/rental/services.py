@@ -89,6 +89,30 @@ def customer_by_phone(company, full_number):
     return customer
 
 
+def rename_customer(user, company, customer_id, first_name, last_name, *, device=None, branch=None):
+    """(customer, changed) -- the operator app's customer rename (owner,
+    10 Dec 2026). Any signed-in operator; the customer must be this company's.
+    Only the customer record changes: orders and invoices keep the name they
+    were saved with. Each real change is logged (CustomerNameChange, shown on
+    no screen); sending the current name again changes and logs nothing."""
+    from apps.rental.models import CustomerNameChange
+
+    first_name, last_name = first_name.strip(), (last_name or "").strip()
+    with transaction.atomic():
+        customer = Customer.objects.select_for_update().filter(company=company, pk=customer_id).first()
+        if customer is None:
+            raise UnknownCustomer()
+        if (customer.first_name, customer.last_name) == (first_name, last_name):
+            return customer, False
+        CustomerNameChange.objects.create(
+            customer=customer, company=company, device=device, branch=branch, at=timezone.now(),
+            old_first_name=customer.first_name, old_last_name=customer.last_name,
+            new_first_name=first_name, new_last_name=last_name, created_by=user, modified_by=user)
+        customer.first_name, customer.last_name, customer.modified_by = first_name, last_name, user
+        customer.save(update_fields=["first_name", "last_name", "modified_by", "modified_on"])
+    return customer, True
+
+
 def record_payment(order, *, payment_id, kind, mode, amount, paid_at, device=None, user=None,
                    reference_no="", reference_date=None, remarks=""):
     """One payment entry on an order -- the only way one is written.

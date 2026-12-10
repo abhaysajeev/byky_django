@@ -90,6 +90,16 @@ class CustomerCreateRequest(PhoneFields):
     remarks = _optional_text()
 
 
+class CustomerRenameRequest(serializers.Serializer):
+    """A customer's name from the operator app (owner, 10 Dec 2026): the
+    customer_id from customers/lookup; the same name rules as customers/create."""
+
+    customer_id = serializers.IntegerField(min_value=1, error_messages={
+        **REQUIRED, "invalid": "must be a whole number", "min_value": "must be 1 or more"})
+    first_name = text_field(max_length=100)
+    last_name = _optional_text(100)
+
+
 def _money_field(min_value=Decimal(0), **kwargs):
     """An AED amount, to the 3rd decimal (7 Oct 2026)."""
     return serializers.DecimalField(
