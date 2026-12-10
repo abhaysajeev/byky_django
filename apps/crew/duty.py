@@ -150,3 +150,48 @@ def team_roster(company, branch_ids, from_date, to_date, *, state_id=None, branc
     counts = {day_type: by_type.get(day_type, 0) for day_type in DutyRosterDayType.values}
     counts["not_set"] = staff.count() * len(dates(from_date, to_date)) - sum(by_type.values())
     return staff, counts
+
+
+# -- Punch flags (operator duty/my, owner 10 Dec 2026) ----------------------------
+
+
+def with_punch_flags(employee, days, from_date, to_date):
+    """Add shift1/shift2 `_punched_in` / `_punched_out` to each day of
+    my_roster (operator duty/my only).
+
+    A punch-in belongs to the first rostered shift of its business day that
+    ends after it -- the rule auto-close uses (services.rostered_shift_end).
+    `_punched_out`: that shift's last punch-in is closed -- a punch-out, or
+    the server's auto-close (owner: any closed session counts). A shift the
+    day does not have (not Working, or no shift 2) reads null.
+    """
+    from apps.crew.models import Attendance, PunchType
+
+    company = employee.company
+    start, _ = services.business_day_bounds(company, from_date)
+    _, end = services.business_day_bounds(company, to_date)
+    rows = {row.date: row for row in DutyRoster.objects.filter(
+        employee=employee, date__range=(from_date, to_date), day_type=DutyRosterDayType.WORKING)}
+    last_in = {}                                   # (date, shift no) -> the shift's last punch-in
+    punch_ins = (Attendance.objects.filter(employee=employee, punch_type=PunchType.PUNCH_IN,
+                                           rms_scan_time__gte=start, rms_scan_time__lt=end)
+                 .select_related("punch_out").order_by("rms_scan_time"))
+    for punch in punch_ins:
+        day = services.business_day_of(company, punch.rms_scan_time)
+        row = rows.get(day)
+        if row is None:
+            continue
+        for number, shift_end in ((1, row.shift1_end), (2, row.shift2_end)):
+            if shift_end is not None and shift_end > punch.rms_scan_time:
+                last_in[(day, number)] = punch
+                break
+    for item in days:
+        day = datetime.date.fromisoformat(item["date"])
+        row = rows.get(day)
+        for number in (1, 2):
+            has_shift = row is not None and getattr(row, f"shift{number}_start") is not None
+            punch = last_in.get((day, number))
+            item[f"shift{number}_punched_in"] = (punch is not None) if has_shift else None
+            item[f"shift{number}_punched_out"] = (punch is not None and services._has_punch_out(punch)
+                                                  if has_shift else None)
+    return days
