@@ -36,6 +36,15 @@ _LEAVE_DAY = {
     "leave_type": "Annual Leave", "leave_reference": "LEV-2026-00037",
 }
 _NOT_SET = {key: None for key in _DAY} | {"date": "2026-10-17"}
+# Operator duty/my only (owner, 10 Dec 2026): per-shift punch flags.
+_NO_PUNCH = {"shift1_punched_in": None, "shift1_punched_out": None,
+             "shift2_punched_in": None, "shift2_punched_out": None}
+_OPERATOR_DAYS = [
+    {**_DAY, "shift1_punched_in": True, "shift1_punched_out": False,
+     "shift2_punched_in": None, "shift2_punched_out": None},
+    {**_LEAVE_DAY, **_NO_PUNCH},
+    {**_NOT_SET, **_NO_PUNCH},
+]
 
 _DAY_RULES = """
 **A day** -- `status` is `Working`, `Week Off`, `Sick Leave`, `Casual Leave`,
@@ -92,11 +101,20 @@ and the next six days. **Previous Duty Rosters**: `from_date` + `to_date`
 days, **today and the next six** (counted from today, not the roster week;
 "today" is the company's business day). Dates sent are ignored. The login's
 `roster` block has the same day shape, for the current week as at login.
+
+**Operator app only -- punch flags** on each day: `shift1_punched_in`,
+`shift1_punched_out`, `shift2_punched_in`, `shift2_punched_out` (true / false;
+**null** for a shift the day does not have -- not Working, or no shift 2). A
+punch-in counts for the first rostered shift of its business day that ends
+after it. `_punched_out` is true once that shift's last punch-in is closed --
+by a punch-out or by the server's auto-close.
 """ + _DAY_RULES,
         request=envelope_request("MyRosterEnvelope", MyRosterRequest, request_data_required=False),
         responses=envelope_responses(
             (200, "ok", "Duty roster.", {"from_date": "2026-10-15", "to_date": "2026-10-17",
-                                         "days": [_DAY, _LEAVE_DAY, _NOT_SET]}),
+                                         "days": [_DAY, _LEAVE_DAY, _NOT_SET]}, "ok (employee app)"),
+            (200, "ok", "Duty roster.", {"from_date": "2026-10-15", "to_date": "2026-10-21",
+                                         "days": _OPERATOR_DAYS}, "ok (operator app -- with punch flags)"),
             (400, "invalid_request", "to_date must be within 31 days of from_date.",
              {"errors": {"to_date": "must be within 31 days of from_date"}}),
             (401, "not_authenticated", "Sign in first.", {}),
@@ -115,9 +133,11 @@ days, **today and the next six** (counted from today, not the roster week;
             from_date, to_date = values["from_date"], values["to_date"]
         else:
             from_date, to_date = duty.upcoming(employee.company)
+        days = duty.my_roster(employee, from_date, to_date)
+        if app == Channel.OPERATOR:
+            days = duty.with_punch_flags(employee, days, from_date, to_date)
         return envelope("ok", "Duty roster.", {
-            "from_date": from_date.isoformat(), "to_date": to_date.isoformat(),
-            "days": duty.my_roster(employee, from_date, to_date),
+            "from_date": from_date.isoformat(), "to_date": to_date.isoformat(), "days": days,
         })
 
 
