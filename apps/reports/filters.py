@@ -36,6 +36,11 @@ TEXT_FILTERS = {
     "asset": "Asset No",
 }
 CHOICE_FILTERS = {"status": "Status", "discount": "Discount Type"}
+# A daily time window on the booking time (owner, 10 Dec 2026): HH:MM, company
+# time; both or neither (half a window is ignored); To before From runs past
+# midnight. Rent Summary, Consolidated and Rent Details.
+TIME_FILTERS = {"time_from": "From Time", "time_to": "To Time"}
+TIME_FORMAT = "%H:%M"
 # The bill's discount (client, 22 Nov 2026): the invoice's discount_source.
 DISCOUNTS = (("none", "No discount"), ("card", "Card discount"), ("manager", "Manager discount"),
              ("card_manager", "Card + manager discount"), ("complimentary", "Complimentary"))
@@ -45,7 +50,7 @@ def choices(report, key):
     """A choice filter's (value, label) pairs: the report's own statuses, or
     the shared discount types."""
     return DISCOUNTS if key == "discount" else report.statuses
-LABELS = {**ID_FILTERS, **TEXT_FILTERS, **CHOICE_FILTERS}
+LABELS = {**ID_FILTERS, **TEXT_FILTERS, **CHOICE_FILTERS, **TIME_FILTERS}
 INPUT_FORMAT = "%Y-%m-%dT%H:%M"
 SHOWN_FORMAT = "%d/%m/%Y %I:%M %p"
 
@@ -53,6 +58,13 @@ SHOWN_FORMAT = "%d/%m/%Y %I:%M %p"
 def _whole(value):
     value = (value or "").strip()
     return int(value) if value.isdigit() and int(value) > 0 else None
+
+
+def _clock(value):
+    try:
+        return datetime.datetime.strptime((value or "").strip(), TIME_FORMAT).time()
+    except ValueError:
+        return None
 
 
 def _moment(value):
@@ -78,6 +90,16 @@ class Filters:
                 self.values[key] = raw.strip()[:60]
             elif key in CHOICE_FILTERS:
                 self.values[key] = raw if raw in dict(choices(report, key)) else ""
+            elif key in TIME_FILTERS:
+                clock = _clock(raw)
+                self.values[key] = clock.strftime(TIME_FORMAT) if clock else ""
+        # The window, only when both ends are given: (from, to) as datetime.time.
+        both = self.values.get("time_from") and self.values.get("time_to")
+        self.window = (_clock(self.values["time_from"]), _clock(self.values["time_to"])) if both else None
+        if not both:
+            for key in TIME_FILTERS:
+                if key in self.values:
+                    self.values[key] = ""
         today = now.astimezone(zone).date()
         if day_start is not None:
             default_end = datetime.datetime.combine(today, day_start) - datetime.timedelta(minutes=1)
@@ -120,13 +142,15 @@ class Filters:
         dropdown value's name."""
         parts = []
         for key, value in self.values.items():
-            if not value:
+            if not value or key in TIME_FILTERS:
                 continue
             if key in ID_FILTERS:
                 value = names.get(key, {}).get(value, value)
             elif key in CHOICE_FILTERS:
                 value = dict(choices(self.report, key)).get(value, value)
             parts.append(f"{LABELS[key]} : {value}")
+        if self.window:
+            parts.append(f"Time window : {self.values['time_from']} – {self.values['time_to']}")
         return parts
 
     def period(self):

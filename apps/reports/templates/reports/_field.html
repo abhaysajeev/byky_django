@@ -2,6 +2,9 @@
   <span class="rpt-label">{{ b.label }}</span>
   {% if b.kind == "text" %}
   <input class="rpt-input" type="search" name="{{ b.key }}" value="{{ b.value }}" placeholder="Any" maxlength="60" data-rpt-text />
+  {% elif b.kind == "time" %}
+  {% comment %}The browser's own time picker, as Branch Working Time uses (owner, 10 Dec 2026).{% endcomment %}
+  <input class="rpt-input" type="time" name="{{ b.key }}" value="{{ b.value }}" data-rpt-time />
   {% else %}
   <select class="rpt-input" name="{{ b.key }}"{% if b.parent %} data-parent="{{ b.parent }}"{% endif %} data-selected="{{ b.value }}">
     <option value="">All</option>
