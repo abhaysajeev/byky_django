@@ -36,6 +36,7 @@ from apps.rental.serializers import (
     CustomerBlockedRequest,
     CustomerCreateRequest,
     CustomerLookupRequest,
+    CustomerRenameRequest,
     InvoiceDetailRequest,
     InvoiceRecentRequest,
     ManagerRequestApproveRequest,
@@ -323,6 +324,55 @@ class CustomerCreateView(_OperatorView):
         if not created:
             return envelope("duplicate", "Already created.", _customer_json(customer))
         return envelope("ok", "Customer created.", _customer_json(customer))
+
+
+class CustomerRenameView(_OperatorView):
+    """POST /api/v1/{app}/customers/update-name -- operator app only."""
+
+    @extend_schema(
+        tags=["Operator Customers"],
+        summary="Change a customer's name",
+        description="""
+Changes an existing customer's **first_name / last_name** (owner, 10 Dec 2026).
+`customer_id` is the one `customers/lookup` returned. Any signed-in operator may
+do it; the customer must belong to the station's company.
+
+* Same rules as `customers/create`: `first_name` required (at most 100
+  characters), `last_name` optional (at most 100). Spaces around are trimmed.
+* **Only the customer record changes.** Orders and invoices already made keep
+  the name they were saved with (on screens, printouts and reprints); new
+  orders and invoices use the new name.
+* Sending the current name again is `ok` with `changed: false`.
+* Online only -- not parked.
+
+The reply is the customer, as `customers/lookup` returns it (without the
+invoices), plus `changed`.
+""",
+        request=envelope_request("CustomerRenameEnvelope", CustomerRenameRequest),
+        responses=envelope_responses(
+            (200, "ok", "Customer name changed.", {**_CUSTOMER_SAMPLE, "changed": True}),
+            (400, "invalid_request", "first_name is required.", {"errors": {"first_name": "is required"}}),
+            (404, "unknown_customer", "No customer with that id.", {}),
+            *_COMMON,
+        ),
+    )
+    def post(self, request, app):
+        branch, refused = self.station(request, app)
+        if refused:
+            return refused
+        _, request_data = request_parts(request)
+        form = CustomerRenameRequest(data=request_data)
+        form.is_valid(raise_exception=True)
+        values = form.validated_data
+        session = request.auth
+        try:
+            customer, changed = services.rename_customer(
+                request.user, branch.company, values["customer_id"], values["first_name"],
+                values.get("last_name", ""), device=session.device if session.device_id else None, branch=branch)
+        except services.UnknownCustomer:
+            return envelope("unknown_customer", "No customer with that id.", http_status=404)
+        return envelope("ok", "Customer name changed." if changed else "Customer name unchanged.",
+                        {**_customer_json(customer), "changed": changed})
 
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
