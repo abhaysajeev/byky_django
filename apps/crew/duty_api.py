@@ -92,6 +92,13 @@ and the next six days. **Previous Duty Rosters**: `from_date` + `to_date`
 days, **today and the next six** (counted from today, not the roster week;
 "today" is the company's business day). Dates sent are ignored. The login's
 `roster` block has the same day shape, for the current week as at login.
+
+**Operator app only -- punch flags** on each day: `shift1_punched_in`,
+`shift1_punched_out`, `shift2_punched_in`, `shift2_punched_out` (true / false;
+**null** for a shift the day does not have -- not Working, or no shift 2). A
+punch-in counts for the first rostered shift of its business day that ends
+after it. `_punched_out` is true once that shift's last punch-in is closed --
+by a punch-out or by the server's auto-close.
 """ + _DAY_RULES,
         request=envelope_request("MyRosterEnvelope", MyRosterRequest, request_data_required=False),
         responses=envelope_responses(
@@ -115,9 +122,11 @@ days, **today and the next six** (counted from today, not the roster week;
             from_date, to_date = values["from_date"], values["to_date"]
         else:
             from_date, to_date = duty.upcoming(employee.company)
+        days = duty.my_roster(employee, from_date, to_date)
+        if app == Channel.OPERATOR:
+            days = duty.with_punch_flags(employee, days, from_date, to_date)
         return envelope("ok", "Duty roster.", {
-            "from_date": from_date.isoformat(), "to_date": to_date.isoformat(),
-            "days": duty.my_roster(employee, from_date, to_date),
+            "from_date": from_date.isoformat(), "to_date": to_date.isoformat(), "days": days,
         })
 
 
