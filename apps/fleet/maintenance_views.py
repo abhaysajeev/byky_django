@@ -15,25 +15,31 @@ from django.db.models import Count, Q
 from django.http import Http404, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
+from django.views import View
 
 from apps.company.models import State
 from apps.company.scoping import branches_for, companies_for
 from apps.company.writes import WriteView, _payload
-from apps.fleet import asset_checks, image_shares, service_requests
+from apps.fleet import asset_checks, drawers, image_shares, service_requests
 from apps.fleet.models import (
+    SERVICE_OPEN,
     SERVICE_WAITING_ON_ERPNEXT,
     AssetCheck,
     AssetCheckStatus,
     ImageShare,
+    IssueTarget,
+    IssueType,
     ServiceErpState,
     ServiceRequest,
     ServiceRequestStatus,
+    Vehicle,
 )
 from apps.portal.permissions import PagePermissionMixin
 from apps.portal.services import has_permission
 from apps.rental.models import DecisionChannel
 from core.scoping import scoped_to
 from core.timezones import business_date_for, zone_for
+from theme import drawers as theme_drawers
 from theme.views import ThemedTemplateView
 
 SERVICE_PAGE, SHARE_PAGE, CHECK_PAGE = "fleet.service_request", "fleet.image_share", "fleet.asset_check"
@@ -104,6 +110,8 @@ def _service_rows(request, zone):
         rows = rows.filter(vehicle__isnull=False)
     elif params.get("target") == "asset":
         rows = rows.filter(asset__isnull=False)
+    if params.get("warehouse") == "1":
+        rows = rows.filter(needs_warehouse_service=True)
     text = params.get("q", "").strip()
     if text:
         rows = rows.filter(Q(request_no__icontains=text) | Q(issue_type__name__icontains=text)
@@ -124,6 +132,21 @@ def _target(req):
     return {"kind": "Asset", "name": req.asset.asset_code, "code": req.asset.asset_type.asset_type_name}
 
 
+# ERPNext column (owner, 10 Dec 2026): where a warehouse request sent there stands.
+ERP_BADGES = {
+    ServiceErpState.QUEUED: "pending", ServiceErpState.SENT: "pending", ServiceErpState.FAILED: "rejected",
+    ServiceErpState.SERVICED: "active", ServiceErpState.CLOSED: "active",
+}
+
+
+def _erp(req):
+    if not req.needs_warehouse_service:
+        return None
+    if not req.erp_state:
+        return {"label": "Not sent", "badge": "inactive"}
+    return {"label": req.get_erp_state_display(), "badge": ERP_BADGES.get(req.erp_state, "inactive")}
+
+
 def _out_for(req, now):
     """How long the vehicle or asset has been out of service (to now while
     open, to back in service once completed); nothing once rejected."""
@@ -135,6 +158,7 @@ def _out_for(req, now):
 class ServiceRequestListView(_InventoryScreen):
     template_name = "fleet/service_request_list.html"
     page_code = SERVICE_PAGE
+    actions = ("read", "approve")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -169,13 +193,27 @@ class ServiceRequestListView(_InventoryScreen):
                 "request_no": r.request_no, "station": r.branch.name, "target": _target(r), "issue": service_requests.summary(r),
                 "requested_by": r.requested_by.display_name if r.requested_by_id else "",
                 "requested_at": r.requested_at.astimezone(zone), "status": r.status,
-                "warehouse": r.needs_warehouse_service,
+                "warehouse": r.needs_warehouse_service, "erp": _erp(r), "web": not r.device_id,
                 "out_for": _out_for(r, now), "detail_url": reverse("fleet-service-request-detail", args=[r.pk]),
             } for r in page.object_list],
             "page": page, "query": query.urlencode(), "filter_query": filter_query.urlencode(), "params": params,
-            "filtered": any(params.get(k) for k in ("q", "state", "branch", "target", "from", "to")),
+            "filtered": any(params.get(k) for k in ("q", "state", "branch", "target", "warehouse", "from", "to")),
+            # Raise warehouse service drawer (approve right): station -> its vehicles (JS) -> issue type.
+            "service_branches_list": context["branches"],
+            "service_no_vehicles": [],
+            "warehouse_issue_types": list(IssueType.objects.filter(
+                company__in=companies_for(user), is_active=True, applies_to=IssueTarget.VEHICLE,
+                needs_warehouse_service=True).order_by("name").values("id", "name")),
+            "save_url_service_request": reverse("fleet-service-request-raise"),
+            "vehicles_url": reverse("fleet-service-request-vehicles"),
         })
         return context
+
+    def render_to_response(self, context, **response_kwargs):
+        specs = theme_drawers.all_for_user({"drawer_service_request": drawers.SERVICE_REQUEST},
+                                           self.request.user.sees_every_company)
+        context.update(theme_drawers.resolve_all(specs, context))
+        return super().render_to_response(context, **response_kwargs)
 
 
 class ServiceRequestDetailView(_InventoryScreen):
@@ -256,6 +294,37 @@ class ServiceRequestErpRetry(_ServiceWrite):
     def post(self, request, pk):
         return self.answer(lambda data: service_requests.retry_erpnext(request.user, pk, self.company_ids()),
                            "Sent to ERPNext again.")
+
+
+class ServiceRequestRaise(_ServiceWrite):
+    """Raise warehouse service (web): approved at once and sent to ERPNext."""
+
+    def post(self, request, *args, **kwargs):
+        def act(data):
+            branch_id = str(data.get("branch") or "")
+            branch = branches_for(request.user).filter(pk=int(branch_id)).first() if branch_id.isdigit() else None
+            return service_requests.raise_on_web(request.user, self.company_ids(), branch, data.get("vehicle"),
+                                                 data.get("issue_type"), str(data.get("issue") or ""))
+        return self.answer(act, "Raised: under maintenance and sent to ERPNext.")
+
+
+class ServiceRequestVehicles(PagePermissionMixin, View):
+    """GET ?branch= -> that station's active vehicles with no open service
+    request, for the Raise warehouse service drawer."""
+
+    page_code = SERVICE_PAGE
+
+    def get(self, request, *args, **kwargs):
+        branch_id = request.GET.get("branch", "")
+        branch = branches_for(request.user).filter(pk=int(branch_id)).first() if branch_id.isdigit() else None
+        if branch is None:
+            return JsonResponse({"ok": True, "vehicles": []})
+        busy = ServiceRequest.objects.filter(status__in=SERVICE_OPEN, vehicle__isnull=False).values("vehicle_id")
+        vehicles = (Vehicle.objects.filter(current_branch=branch, is_active=True).exclude(pk__in=busy)
+                    .select_related("vehicle_type").order_by("vehicle_code"))
+        return JsonResponse({"ok": True, "vehicles": [
+            {"id": v.pk, "name": f"{v.vehicle_code} — {v.vehicle_name} ({v.vehicle_type.vehicle_type_name})"}
+            for v in vehicles]})
 
 
 class ServiceRequestComplete(_ServiceWrite):

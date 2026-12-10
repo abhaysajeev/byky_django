@@ -547,6 +547,41 @@ TRANSFER = {
     ],
 }
 
+# Raise warehouse service (owner, 10 Dec 2026; service_requests.raise_on_web):
+# approved at once and sent to ERPNext. The Vehicle list is the station's free
+# vehicles -- byky-service-request.js reloads it when the station changes.
+SERVICE_REQUEST = {
+    "drawer_id": "drawerServiceRequest",
+    "scr_name": "service_request",
+    "model": "fleet.ServiceRequest",
+    "add_label": "Raise Warehouse Service",
+    "title_field": "request_no",
+    "hide_active": True,
+    "hide_save_new": True,                  # raised once, then followed on its page
+    "save_label": "Raise and send to ERPNext",
+    "sections": [
+        {
+            "title": "Vehicle",
+            "fields": [
+                {"id": "branch", "label": "Station", "kind": "select", "required": True,
+                 "options_from": "service_branches_list", "option_key": "name", "width": 12},
+                {"id": "vehicle", "label": "Vehicle", "kind": "select", "required": True,
+                 "options_from": "service_no_vehicles", "option_key": "name", "width": 12,
+                 "help": "The station's vehicles with no open service request."},
+            ],
+        },
+        {
+            "title": "Issue",
+            "fields": [
+                {"id": "issue_type", "label": "Issue Type", "kind": "select", "required": True,
+                 "options_from": "warehouse_issue_types", "option_key": "name", "width": 12,
+                 "help": "Issue types ticked Needs Warehouse Service (Inventory → Issue Types)."},
+                {"id": "issue", "label": "Issue", "kind": "textarea", "required": True, "width": 12},
+            ],
+        },
+    ],
+}
+
 SPECS = {
     "drawer_transfer": TRANSFER,
     "drawer_brand": BRAND,

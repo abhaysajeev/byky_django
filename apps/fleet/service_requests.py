@@ -103,7 +103,7 @@ def report(session, values):
             raise ServiceRefused("sync_id_conflict", "That sync_id is already used.")
         return existing, False
     with transaction.atomic():
-        return _report(session, values, branch, company, sync_id)
+        return _report(session.user, session.device, values, branch, company, sync_id)
 
 
 def _target(values, branch, company):
@@ -146,7 +146,7 @@ def _issue_type(values, company):
     return issue_type
 
 
-def _report(session, values, branch, company, sync_id):
+def _report(user, device, values, branch, company, sync_id):
     vehicle, asset = _target(values, branch, company)
     issue_type = _issue_type(values, company)
     refused = _open_refusal(vehicle, asset)
@@ -166,11 +166,11 @@ def _report(session, values, branch, company, sync_id):
     req = ServiceRequest(
         id=sync_id, company=company, branch=branch, number=counter.last_number,
         request_no=request_no(branch, counter.last_number), vehicle=vehicle, asset=asset,
-        issue_type=issue_type, issue=(values.get("issue") or "").strip(), photo=photo, device=session.device,
+        issue_type=issue_type, issue=(values.get("issue") or "").strip(), photo=photo, device=device,
         needs_warehouse_service=bool(vehicle and issue_type and issue_type.needs_warehouse_service),
-        requested_by=session.user,
+        requested_by=user,
         requested_at=values["requested_at"], status=ServiceRequestStatus.PENDING,
-        created_by=session.user, modified_by=session.user,
+        created_by=user, modified_by=user,
     )
     try:
         with transaction.atomic():
@@ -223,6 +223,37 @@ def approve(user, request_id, company_ids, channel, note=""):
     if req.vehicle_id and req.needs_warehouse_service:
         send_to_erpnext(req)
     return req
+
+
+def raise_on_web(user, company_ids, branch, vehicle_id, issue_type_id, issue):
+    """A Needs Warehouse Service request raised on the web (owner, 10 Dec 2026):
+    the office user raising it is the decision, so it is approved at once and
+    sent to ERPNext, as approve() does. Same checks as a tablet report (vehicle
+    at that station, one open request per vehicle); the issue type must be one
+    ticked Needs Warehouse Service -- that tick is what makes it one."""
+    from apps.rental.models import DecisionChannel
+    from core.ids import uuid7
+
+    if branch is None or branch.company_id not in company_ids:
+        raise ServiceRefused("unknown_branch", "Pick the station.", 400)
+    if not str(vehicle_id or "").isdigit():
+        raise ServiceRefused("unknown_vehicle", "Pick the vehicle.", 400)
+    if not str(issue_type_id or "").isdigit():
+        raise ServiceRefused("unknown_issue_type", "Pick the issue type.", 400)
+    issue = (issue or "").strip()
+    if not issue:
+        raise ServiceRefused("invalid_request", "Describe the issue.", 400)
+    values = {"target": VEHICLE, "vehicle_id": int(vehicle_id), "issue_type_id": int(issue_type_id),
+              "issue": issue, "requested_at": timezone.now()}
+    with transaction.atomic():
+        issue_type = _issue_type(values, branch.company)
+        if not issue_type.needs_warehouse_service:
+            raise ServiceRefused("not_warehouse_issue",
+                                 f"{issue_type.name} is not a Needs Warehouse Service issue type.", 400)
+        req, _ = _report(user, None, values, branch, branch.company, uuid7())
+        req = _decide(user, req.pk, company_ids, DecisionChannel.WEB, "Raised on the web",
+                      ServiceRequestStatus.APPROVED)
+    return send_to_erpnext(req)
 
 
 def send_to_erpnext(req):
