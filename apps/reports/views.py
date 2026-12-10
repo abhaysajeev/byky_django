@@ -23,7 +23,14 @@ from apps.portal.services import has_permission
 from apps.reports import xlsx
 from apps.reports.base import COUNT, DATA, DATE, DATETIME, MONEY, PERCENT
 from apps.reports.common import Ctx, person
-from apps.reports.filters import CHOICE_FILTERS, ID_FILTERS, TEXT_FILTERS, Filters, choices
+from apps.reports.filters import (
+    CHOICE_FILTERS,
+    ID_FILTERS,
+    TEXT_FILTERS,
+    TIME_FILTERS,
+    Filters,
+    choices,
+)
 from apps.reports.options import PARENT, names, options
 from core import money
 from core.timezones import zone_for
@@ -41,6 +48,7 @@ SCREEN_LABELS = {
     "vehicle_no": "Vehicle no", "credit_note_no": "Credit note no", "device": "Device name",
     "rfid": "RFID tag no", "card_no": "Card number", "asset": "Asset code or serial", "status": "Status",
     "payment_mode": "Payment mode", "discount": "Discount type",
+    "time_from": "From time", "time_to": "To time",
 }
 # Shown in the bar itself; the rest under More filters.
 PRIMARY = ("state", "branch")
@@ -138,7 +146,8 @@ class ReportView(_Report, PagePermissionMixin, ThemedTemplateView):
         inputs = ctx.f.inputs()
         bar = []
         for key in report.filters:
-            kind = "select" if key in ID_FILTERS else "status" if key in CHOICE_FILTERS else "text"
+            kind = ("select" if key in ID_FILTERS else "status" if key in CHOICE_FILTERS
+                    else "time" if key in TIME_FILTERS else "text")
             bar.append({
                 "key": key, "label": SCREEN_LABELS[key], "kind": kind, "value": inputs.get(key, ""),
                 "options": opts.get(key, []) if kind == "select" else [
