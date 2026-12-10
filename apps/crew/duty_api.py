@@ -36,6 +36,15 @@ _LEAVE_DAY = {
     "leave_type": "Annual Leave", "leave_reference": "LEV-2026-00037",
 }
 _NOT_SET = {key: None for key in _DAY} | {"date": "2026-10-17"}
+# Operator duty/my only (owner, 10 Dec 2026): per-shift punch flags.
+_NO_PUNCH = {"shift1_punched_in": None, "shift1_punched_out": None,
+             "shift2_punched_in": None, "shift2_punched_out": None}
+_OPERATOR_DAYS = [
+    {**_DAY, "shift1_punched_in": True, "shift1_punched_out": False,
+     "shift2_punched_in": None, "shift2_punched_out": None},
+    {**_LEAVE_DAY, **_NO_PUNCH},
+    {**_NOT_SET, **_NO_PUNCH},
+]
 
 _DAY_RULES = """
 **A day** -- `status` is `Working`, `Week Off`, `Sick Leave`, `Casual Leave`,
@@ -103,7 +112,9 @@ by a punch-out or by the server's auto-close.
         request=envelope_request("MyRosterEnvelope", MyRosterRequest, request_data_required=False),
         responses=envelope_responses(
             (200, "ok", "Duty roster.", {"from_date": "2026-10-15", "to_date": "2026-10-17",
-                                         "days": [_DAY, _LEAVE_DAY, _NOT_SET]}),
+                                         "days": [_DAY, _LEAVE_DAY, _NOT_SET]}, "ok (employee app)"),
+            (200, "ok", "Duty roster.", {"from_date": "2026-10-15", "to_date": "2026-10-21",
+                                         "days": _OPERATOR_DAYS}, "ok (operator app -- with punch flags)"),
             (400, "invalid_request", "to_date must be within 31 days of from_date.",
              {"errors": {"to_date": "must be within 31 days of from_date"}}),
             (401, "not_authenticated", "Sign in first.", {}),
