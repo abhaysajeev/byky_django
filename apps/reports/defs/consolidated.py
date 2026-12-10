@@ -64,7 +64,7 @@ class Consolidated(Report):
     # Filters (client, 22 and 24 Nov 2026): order status, how paid, which
     # discount and which vehicles were on it. No customer or order filters.
     filters = ("state", "branch", "cashier", "device", "status", "payment_mode", "discount", "category",
-               "vehicle_type")
+               "vehicle_type", "time_from", "time_to")
     statuses = order_status.CHOICES
     unit = ("tablet-day", "tablet-days")
     empty = "No orders were booked in this range."
@@ -73,6 +73,7 @@ class Consolidated(Report):
     def build(self, ctx, page=None, per_page=None):
         f = ctx.f
         orders = orders_for(ctx.user).filter(booked_at__gte=f.since, booked_at__lt=f.until)
+        orders = common.time_window(orders, f, "booked_at")
         orders = common.cashier(common.place(orders, f), f, order="")
         orders = common.payment_mode(orders, f, order="")
         orders = common.discount(orders, f)

@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from django.db.models import Exists, OuterRef, Q, Sum
+from django.db.models.functions import ExtractHour, ExtractMinute
 
 from apps.rental import order_status as display
 from apps.rental.counted import counted
@@ -33,6 +34,21 @@ class Ctx:
 
 
 # -- Filters every order-shaped report applies the same way ---------------------------
+
+
+def time_window(qs, f, field):
+    """Keep only rows whose `field` (a booking time) falls in the daily time
+    window, on every day of the range (owner, 10 Dec 2026). Company time; To
+    includes its whole minute; To before From runs past midnight
+    (22:00-02:00 = 22:00-23:59 and 00:00-02:00). No window: qs unchanged."""
+    if not f.window:
+        return qs
+    start, end = f.window
+    low, high = start.hour * 60 + start.minute, end.hour * 60 + end.minute
+    qs = qs.alias(_window_minute=ExtractHour(field, tzinfo=f.zone) * 60 + ExtractMinute(field, tzinfo=f.zone))
+    if low <= high:
+        return qs.filter(_window_minute__gte=low, _window_minute__lte=high)
+    return qs.filter(Q(_window_minute__gte=low) | Q(_window_minute__lte=high))
 
 
 def place(qs, f, branch="branch"):
