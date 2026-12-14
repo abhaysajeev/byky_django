@@ -212,12 +212,15 @@ def manager_run(run):
         "payout_month": f"{run.payout_month:%Y-%m}",
         "branch": {"branch_id": run.branch_id, "code": run.branch.short_code, "name": run.branch.name},
         "status": run.status, "target": money.fmt(run.target_amount), "achieved": money.fmt(run.achieved),
-        "work_days": run.work_days, "basis": money.fmt(run.basis), "total": money.fmt(run.total),
+        "work_days": run.work_days, "basis": money.fmt(run.basis),
+        "unrostered_sales": money.fmt(run.unrostered_sales), "total": money.fmt(run.total),
         "scheme": run.scheme.name, **{k: v for k, v in _run_json(run).items() if k == "approved_at"},
         "employees": [{"employee_id": r["employee"].pk, "employee_code": r["employee"].employee_code,
                        "name": r["employee"].full_name, "days": r["days"], "amount": money.fmt(r["amount"]),
                        "roles": r["roles"]} for r in services.run_by_employee(run)],
-        "days": [{"date": d["date"].isoformat(), "weekday": d["date"].strftime("%a"), "total": money.fmt(d["total"]),
+        "days": [{"date": d["date"].isoformat(), "weekday": d["date"].strftime("%a"),
+                  "basis": money.fmt(d["basis"]) if d["basis"] is not None else None, "rostered": d["rostered"],
+                  "total": money.fmt(d["total"]),
                   "people": [{"employee_id": p["employee"].pk, "name": p["employee"].full_name, "role": p["role"],
                               "amount": money.fmt(p["amount"])} for p in d["people"]]}
                  for d in services.run_by_day(run)],
@@ -225,7 +228,7 @@ def manager_run(run):
 
 
 _PERIOD = {"year": 2026, "month": 10, "from_date": "2026-10-01", "to_date": "2026-10-31", "label": "October 2026"}
-_RUN = {"run_id": 4, "status": "approved", "total": "1240.50", "work_days": 31, "basis": "1129.032",
+_RUN = {"run_id": 4, "status": "approved", "total": "1240.50", "work_days": 31, "basis": "35000.000",
         "approved_at": "2026-11-03 10:15:00"}
 
 _MANAGER_RULES = """
@@ -394,20 +397,25 @@ class ManagerIncentiveRunView(_TeamView):
 One run: by `run_id` (any profile), or `branch_id` + month for the monthly
 sales run (as before). Adds `run_id`, `profile` and `payout_month`; `period`
 is the run's own dates. The figures it was worked out from
-(`target`, `achieved`, `work_days`, `basis` = achieved / working days), the
+(`target`, `achieved`, `work_days`, `basis` = sales on rostered days,
+`unrostered_sales` = sales on days nobody was rostered, paid to no one), the
 `total`, then `employees` (highest first, with their roles' day counts) and
-`days` (who was paid what each working day).
+`days`: every day with sales or a roster, its `basis` (that day's own sales --
+each day pays on it; owner, 14 Dec 2026), `rostered` (false = "No duty
+rostered", `people` empty) and who was paid what.
 """ + _MANAGER_RULES + _TEAM_RULES,
         request=envelope_request("ManagerIncentiveRunEnvelope", ManagerRunRequest),
         responses=envelope_responses(
             (200, "ok", "Run.", {"period": _PERIOD, "branch": {"branch_id": 27, "code": "CPG1",
                                                               "name": "CREEK PARK GATE 1"},
                                  "status": "approved", "target": "35000.00", "achieved": "35000.00",
-                                 "work_days": 28, "basis": "1250.000", "total": "350.00",
+                                 "work_days": 28, "basis": "35000.000", "unrostered_sales": "0.000",
+                                 "total": "350.00",
                                  "scheme": "Standard incentive", "approved_at": "2026-11-03 10:15:00",
                                  "employees": [{"employee_id": 51, "employee_code": "BYKY001", "name": "Anas K",
                                                 "days": 14, "amount": "175.00", "roles": {"primary": 14}}],
-                                 "days": [{"date": "2026-10-01", "weekday": "Thu", "total": "25.00",
+                                 "days": [{"date": "2026-10-01", "weekday": "Thu", "basis": "1250.000",
+                                           "rostered": True, "total": "25.00",
                                            "people": [{"employee_id": 51, "name": "Anas K", "role": "primary",
                                                        "amount": "12.50"}]}]}),
             (404, "no_run", "That station's month has not been calculated.", {}),
