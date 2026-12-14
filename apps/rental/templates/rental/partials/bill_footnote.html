@@ -1,0 +1,10 @@
+{% comment %}
+The receipt's footer -- the station's Footer 1 and Footer 2 (Arabic) from its
+device settings, as the legacy printed them. Takes `head`.
+{% endcomment %}
+{% if head.footer_1 or head.footer_2 %}
+<div class="bill-footnote">
+  {% if head.footer_1 %}<div>{{ head.footer_1 }}</div>{% endif %}
+  {% if head.footer_2 %}<div dir="rtl" lang="ar">{{ head.footer_2 }}</div>{% endif %}
+</div>
+{% endif %}
