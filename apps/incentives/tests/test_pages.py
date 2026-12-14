@@ -158,3 +158,16 @@ def test_the_scheme_form_has_a_searchable_branches_picker(client_in, world, sche
     assert 'id="inc-branches"' in page and "data-searchable" in page
     assert 'id="inc-branches-label">Branches<' in page
     assert "scr-inc-chip" not in page and 'data-inc="profile"' in page and 'data-inc="payout"' in page
+
+
+def test_a_new_scheme_starts_with_the_usual_components(client_in, world, scheme):  # noqa: F811
+    """Owner, 14 Dec 2026: every new scheme opens with the two usual pay lines;
+    an existing scheme keeps its own."""
+    new = client_in.get(reverse("incentives-scheme-add")).context["data"]["components"]
+    assert new == [
+        {"name": "Primary cashier", "applies_to": "primary", "formula": "basis * 1%"},
+        {"name": "Tier 2 share", "applies_to": "tier2", "formula": "basis * 1% / max(tier2, 2)"},
+    ]
+    own = client_in.get(reverse("incentives-scheme-edit", args=[scheme.pk])).context["data"]["components"]
+    assert own == [{"name": c.name, "applies_to": c.applies_to, "formula": c.formula}
+                   for c in scheme.components.all()]
