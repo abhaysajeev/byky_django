@@ -26,6 +26,7 @@ from apps.portal.permissions import PagePermissionMixin
 from apps.portal.screens import PrivilegeScreenView
 from apps.portal.services import has_permission
 from apps.rental import blocked, drawers, forms, live, order_status, scoping, suspense
+from apps.rental.letterhead import letterhead
 from apps.rental.models import (
     CREDIT_NOTE_LIVE,
     CreditNoteSource,
@@ -648,6 +649,8 @@ def _receipt(invoice, zone):
         "trans_no": order.transaction_no or "—",
         "station": invoice.branch_name, "emirate": invoice.branch.location.state.name,
         "company": print_company_name(invoice.company, invoice.company_name), "trn": invoice.company_trn or "—",
+        # The printout's letterhead and footer: the station's device settings.
+        "head": letterhead(invoice.branch, invoice.company, print_company_name(invoice.company, invoice.company_name)),
         "open_by": order.created_by.display_name if order.created_by_id else "—",
         "closed_by": invoice.issued_by.display_name,
         "starting_time": _clock(local(order.start_time)), "returning_time": _clock(local(returned)),
@@ -944,6 +947,7 @@ def _credit_note_print(note, zone):
         "invoice_date": invoice.issued_at.astimezone(zone).strftime("%d-%m-%Y"),
         "emirate": invoice.branch.location.state.name,
         "company": print_company_name(invoice.company, invoice.company_name),
+        "head": letterhead(invoice.branch, invoice.company, print_company_name(invoice.company, invoice.company_name)),
         "issued_by": note.decided_by.display_name
         if note.decided_by_id else "—",
     }
