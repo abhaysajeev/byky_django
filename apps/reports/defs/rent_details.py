@@ -213,8 +213,9 @@ class RentDetails(Report):
             columns=columns, rows=rows, total=totals, count=size, page=page, pages=pages,
             first=start + 1 if stop > start else 0, last=stop, size=size,
             note=VEHICLE_NOTE if f.any_vehicle else "",
-            kpis=[Kpi("Orders", size, COUNT), Kpi("Vehicles", totals["_vehicles"], COUNT),
-                  Kpi("Net amount", totals["net"]), Kpi("Collected", totals["collected"]),
+            # Owner, 14 Dec 2026: Net after credit notes in place of Vehicles.
+            kpis=[Kpi("Orders", size, COUNT), Kpi("Net amount", totals["net"]),
+                  Kpi("Net after credit notes", totals["actual"]), Kpi("Collected", totals["collected"]),
                   # Client, 14 Dec 2026: the whole range's, as the TOTAL row shows them.
                   Kpi("Balance to pay", totals["balance"]), Kpi("Credit notes", totals["credit"])],
         )

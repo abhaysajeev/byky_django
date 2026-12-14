@@ -6,8 +6,10 @@ custom range or a financial year -- paid on that profile's scheme.
 
   I1  a station pays for a period only when its scheme's *pays when* holds
       (default achieved >= target), the period has ended, and it has a target;
-  I2  basis = achieved / working days in the period (a day with >= 1 person
-      rostered Working there) -- the same figure for every working day;
+  I2  basis = that day's own achieved at the station (net bills of completed
+      orders booked that business day, less their approved credit notes; unique
+      customers on a customer profile), never below 0 (owner, 14 Dec 2026). A day
+      nobody was rostered pays no one and is never spread to other days;
   I3  each working day, that day's roster decides who gets which component;
   I5  an employee is paid station by station; the payout month's total is the sum;
   I6  a run is a draft until approved; approved is final.
@@ -27,7 +29,7 @@ from django.utils import timezone
 from apps.crew.duty import role_of
 from apps.crew.models import CashierType, DutyRoster, DutyRosterDayType
 from apps.incentives import formula
-from apps.incentives.models import APPLIES, AppliesTo, Line, Payout, Run, RunStatus, Scheme
+from apps.incentives.models import APPLIES, AppliesTo, Line, Payout, Run, RunDay, RunStatus, Scheme
 from apps.incentives.variables import CATALOGUE, MONTH_NAMES
 from apps.targets import periods
 from apps.targets import services as targets
@@ -178,11 +180,21 @@ def month_values(target_amount, achieved, work_days, first, last=None):
     """The period's figures for the formulas. days_in_month is kept as an
     alias of days_in_period so schemes written before profiles still work."""
     last = last or targets.month_bounds(first.year, first.month)[1]
-    basis = achieved / work_days if work_days else ZERO
     pct = achieved * 100 / target_amount if target_amount else ZERO
     days = Decimal((last - first).days + 1)
     return {"achieved": achieved, "target": target_amount, "achievement_pct": pct, "work_days": Decimal(work_days),
-            "basis": basis, "days_in_period": days, "days_in_month": days}
+            "days_in_period": days, "days_in_month": days}
+
+
+def day_basis(company, branch, first, last, kind=TargetKind.SALES):
+    """{date: basis} for the station's days first..last (I2): that day's sales
+    as Targets counts them, or its unique customers on a customer profile;
+    a day whose credit notes exceed its bills counts 0."""
+    if kind == TargetKind.CUSTOMERS:
+        found = targets.customers_by_day(company, [branch.pk], first, last)
+    else:
+        found = targets.achieved_by_day(company, [branch.pk], first, last)
+    return {day: max(Decimal(value), ZERO) for (b, day), value in found.items() if b == branch.pk}
 
 
 def payout_month(scheme, target):
@@ -316,25 +328,33 @@ def calculate(branch, first, user, now=None, profile=None):
         raise IncentiveError("Scheme", str(error)) from None
     places = places_for(company, branch)
     worked = Counter(employee.pk for people in days.values() for employee, _ in people)
-    lines = []
-    for date in sorted(days):
-        people = days[date]
-        counts = day_counts(people)
+    basis = day_basis(company, branch, first, last, target.kind)
+    lines, run_days = [], []
+    for date in sorted(set(days) | {d for d, v in basis.items() if v}):
+        people = days.get(date, [])
+        counts = {**day_counts(people), "basis": basis.get(date, ZERO)}
+        paid = ZERO
         for employee, role in people:
             for component, amount, values in person_lines(parts, month, counts, role, worked[employee.pk], places):
                 lines.append(Line(employee=employee, date=date, role=role, component=component.name, amount=amount,
                                   inputs=_json(values)))
+                paid += amount
+        run_days.append(RunDay(date=date, basis=_q(counts["basis"], 3), rostered=bool(people), total=paid))
     run, _ = Run.objects.update_or_create(
         branch=branch, profile=profile, period_start=first,
         defaults={"company": company, "period_end": last, "payout_month": payout_month(scheme, target),
                   "scheme": scheme, "target_amount": target.amount,
-                  "achieved": achieved, "work_days": len(days), "basis": _q(month["basis"], 3),
+                  "achieved": achieved, "work_days": len(days),
+                  "basis": sum((d.basis for d in run_days if d.rostered), ZERO),
+                  "unrostered_sales": sum((d.basis for d in run_days if not d.rostered), ZERO),
                   "total": sum((ln.amount for ln in lines), ZERO), "status": RunStatus.DRAFT,
                   "calculated_at": now or timezone.now(), "calculated_by": user, "modified_by": user})
     run.lines.all().delete()
-    for line in lines:
-        line.run = run
+    run.days.all().delete()
+    for item in (*lines, *run_days):
+        item.run = run
     Line.objects.bulk_create(lines)
+    RunDay.objects.bulk_create(run_days)
     return run
 
 
@@ -350,19 +370,25 @@ def approve(run, user, now=None):
 # -- Reading -----------------------------------------------------------------------------------
 
 def run_by_day(run):
-    """[{date, people: [{employee, role, components: [(name, amount)], amount}], total}]."""
+    """[{date, basis, rostered, people: [{employee, role, components: [(name, amount)], amount}], total}]:
+    every day of the run with sales or a roster, a day nobody was rostered
+    included with no people ("No duty rostered")."""
     days = defaultdict(lambda: defaultdict(lambda: {"components": [], "amount": ZERO}))
     for line in run.lines.select_related("employee"):
         person = days[line.date][line.employee]
         person["role"] = line.role
         person["components"].append((line.component, line.amount))
         person["amount"] += line.amount
+    stored = {d.date: d for d in run.days.all()}
     out = []
-    for date in sorted(days):
+    for date in sorted(set(days) | set(stored)):
         people = [{"employee": e, **p} for e, p in days[date].items()]
         people.sort(key=lambda p: ({"primary": 0, "secondary": 1, "labour": 2}.get(p["role"], 3),
                                    p["employee"].full_name))
-        out.append({"date": date, "people": people, "total": sum((p["amount"] for p in people), ZERO)})
+        day = stored.get(date)
+        out.append({"date": date, "basis": day.basis if day else None,
+                    "rostered": day.rostered if day else bool(people),
+                    "people": people, "total": sum((p["amount"] for p in people), ZERO)})
     return out
 
 
@@ -448,7 +474,8 @@ def try_parts(pays_when, parts, branch, day, now=None, profile=None):
     days = roster_days(branch, first, last)
     month = month_values(target.amount if target else ZERO, achieved, len(days), first, last)
     people = days.get(day, [])
-    counts = day_counts(people)
+    kind = target.kind if target is not None else (profile.metric if profile is not None else TargetKind.SALES)
+    counts = {**day_counts(people), "basis": day_basis(company, branch, day, day, kind).get(day, ZERO)}
     worked = Counter(employee.pk for p in days.values() for employee, _ in p)
     places = places_for(company, branch)
     rows = []

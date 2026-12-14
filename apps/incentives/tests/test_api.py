@@ -57,8 +57,8 @@ def month(world, boss, sale, clock):  # noqa: F811
     scheme.components.create(position=1, name="Primary cashier", applies_to=AppliesTo.PRIMARY, formula="basis * 1%")
     target(world, boss, world["auh1"], "4000")
     target(world, boss, world["auh2"], "4000")
-    sale(at(11, 3), "5000")
-    sale(at(11, 4), "1000", branch=world["auh2"])
+    sale(at(11, 5), "5000")                                   # each day pays on its own sales
+    sale(at(11, 6), "1000", branch=world["auh2"])
     anil = world["staff"]
     roster(anil, 5, world["auh1"])
     roster(anil, 6, world["auh2"])
@@ -89,6 +89,7 @@ def test_the_manager_sees_employees_and_a_run(client, world, manager, month):  #
     run = data(call(client, RUN, {"year": 2026, "month": 11, "branch_id": world["auh1"].pk}, token=manager))
     assert run["work_days"] == 1 and D(run["basis"]) == 5000 and run["scheme"] == "Standard incentive"
     assert run["days"][0]["date"] == "2026-11-05" and run["employees"][0]["roles"] == {"primary": 1}
+    assert (D(run["days"][0]["basis"]), run["days"][0]["rostered"], D(run["unrostered_sales"])) == (5000, True, 0)
     missing = call(client, RUN, {"year": 2026, "month": 11, "branch_id": world["auh2"].pk}, token=manager)
     assert (missing.status_code, missing.json()["code"]) == (404, "no_run")
 

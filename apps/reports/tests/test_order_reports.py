@@ -200,6 +200,8 @@ def test_rent_details_tiles_show_the_balance_and_credit_notes_of_the_whole_range
     row = [r for r in d["rows"] if r.get("label") == "TOTAL"][0]["cells"]
     assert tiles["Balance to pay"] == row["balance"] == "10.000"
     assert tiles["Credit notes"] == row["credit"]
+    assert tiles["Net after credit notes"] == row["actual"]
+    assert "Vehicles" not in tiles
     assert page_rows(d)
 
 

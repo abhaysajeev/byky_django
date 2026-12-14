@@ -124,7 +124,11 @@ class Run(TimeStampedModel):
     target_amount = models.DecimalField(**MONEY)
     achieved = models.DecimalField(**MONEY)
     work_days = models.PositiveSmallIntegerField(default=0)
+    # Owner, 14 Dec 2026: each rostered day pays on its own sales. `basis` is the
+    # sum of those days' sales; `unrostered_sales` is what was sold on days no one
+    # was rostered (shown, paid to no one, never spread to other days).
     basis = models.DecimalField(**MONEY, default=0)
+    unrostered_sales = models.DecimalField(**MONEY, default=0)
     total = models.DecimalField(**MONEY, default=0)
     status = models.CharField(max_length=10, choices=RunStatus.choices, default=RunStatus.DRAFT)
     calculated_at = models.DateTimeField()
@@ -148,6 +152,28 @@ class Run(TimeStampedModel):
     @property
     def is_approved(self):
         return self.status == RunStatus.APPROVED
+
+
+
+class RunDay(models.Model):
+    """One date of a run with sales or a roster: that day's basis (its own sales,
+    or unique customers on a customer profile), whether anyone was rostered, and
+    what was paid. Kept on the run so a later credit note can't change a past
+    run's days."""
+
+    run = models.ForeignKey(Run, on_delete=models.CASCADE, related_name="days")
+    date = models.DateField()
+    basis = models.DecimalField(**MONEY, default=0)
+    rostered = models.BooleanField(default=False)
+    total = models.DecimalField(**MONEY, default=0)
+
+    class Meta:
+        db_table = "incentives_run_day"
+        ordering = ["date"]
+        constraints = [models.UniqueConstraint(fields=["run", "date"], name="incentives_run_day_unique")]
+
+    def __str__(self):
+        return f"{self.run_id} {self.date}"
 
 
 class Line(models.Model):

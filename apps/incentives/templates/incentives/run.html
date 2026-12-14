@@ -22,7 +22,8 @@
   <dl class="scr-x-kpis">
     <div><dt>Target</dt><dd>{{ run.target_amount|figure:is_customers }}<small>Achieved {{ run.achieved|figure:is_customers }}</small></dd></div>
     <div><dt>Working days</dt><dd>{{ run.work_days }}</dd></div>
-    <div><dt>Daily basis</dt><dd>{{ run.basis|amount }}<small>achieved ÷ working days</small></dd></div>
+    <div><dt>Sales on rostered days</dt><dd>{{ run.basis|figure:is_customers }}<small>each day pays on its own sales</small></dd></div>
+    {% if run.unrostered_sales %}<div><dt>No duty rostered</dt><dd>{{ run.unrostered_sales|figure:is_customers }}<small>sold on days nobody was rostered; paid to no one</small></dd></div>{% endif %}
     <div><dt>Incentive (AED)</dt><dd>{{ run.total|amount }}<small>{{ people_count }} {% if people_count == 1 %}person{% else %}people{% endif %}</small></dd></div>
   </dl>
 </div>
@@ -41,7 +42,10 @@
       <thead><tr><th scope="col">Employee</th><th scope="col">Role</th><th scope="col">Component</th><th scope="col" class="num">Amount</th></tr></thead>
       {% for d in days %}
       <tbody>
-        <tr class="scr-inc-dayhead"><th scope="rowgroup" colspan="4">{{ d.date|date:"D d M" }}</th></tr>
+        <tr class="scr-inc-dayhead"><th scope="rowgroup" colspan="4">{{ d.date|date:"D d M" }}{% if d.basis is not None %} <span class="muted">· Day's {% if is_customers %}customers{% else %}sales{% endif %} {{ d.basis|figure:is_customers }}</span>{% endif %}</th></tr>
+        {% if not d.rostered %}
+        <tr><td colspan="4" class="muted">No duty rostered: nothing paid for this day.</td></tr>
+        {% endif %}
         {% for p in d.people %}
         <tr>
           <td data-label="Employee" class="scr-inc-person"><span class="scr-x-name">{{ p.employee.full_name }}</span> <span class="muted">{{ p.employee.employee_code }}</span></td>
@@ -77,5 +81,5 @@
     {% endif %}
   </div>
 </div>
-<p class="scr-x-note">Each working day pays from the same daily basis. Who gets what that day follows the duty roster and the scheme's components.{% if not run.is_approved %} A draft can be recalculated after a roster fix; approving makes it final.{% endif %}</p>
+<p class="scr-x-note">Each rostered day pays from that day's own sales; a day nobody was rostered pays no one. Who gets what that day follows the duty roster and the scheme's components.{% if not run.is_approved %} A draft can be recalculated after a roster fix; approving makes it final.{% endif %}</p>
 {% endblock %}

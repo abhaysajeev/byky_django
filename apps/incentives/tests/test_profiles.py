@@ -56,13 +56,14 @@ def test_two_profiles_on_one_station_give_two_runs(world, staff, example, sale):
 
     assert monthly.profile == monthly_sales(world) and day.profile == special
     assert (monthly.achieved, monthly.work_days) == (D("5400"), 4)           # the same orders count for both
-    assert (day.period_start, day.period_end, day.achieved, day.work_days) == (SIXTH, SIXTH, D("400"), 1)
+    # the 6th: the example's 1,500 + this 400
+    assert (day.period_start, day.period_end, day.achieved, day.work_days) == (SIXTH, SIXTH, D("1900"), 1)
     assert day.total == D("40.00")                                            # 4 people rostered on the 6th
     assert day.payout_month == monthly.payout_month == NOV
 
 
 def test_a_profile_not_met_is_refused_by_its_own_figure(world, staff, example, sale):
-    special = special_profile(world, staff, amount="1000")
+    special = special_profile(world, staff, amount="3000")          # the 6th sells 1,900
     sale(local(6), "400")
     with pytest.raises(IncentiveError, match="did not meet"):
         services.calculate(world["adc1"], SIXTH, staff, now=AFTER, profile=special)
@@ -90,7 +91,8 @@ def test_by_employee_groups_by_payout_month_one_line_per_profile(world, staff, e
     anas = next(r for r in services.employee_totals(world["company"], [world["adc1"]], NOV)
                 if r["employee"].first_name == "Anas")
     assert [(s["profile"].name, s["days"]) for s in anas["stations"]] == [("6 Nov special", 1), ("Monthly sales", 3)]
-    assert anas["draft"] == D("13.50") * 3 + D("10.00")               # basis 5,400 / 4 days -> 13.50 a day
+    # each day on its own sales: 5th 2,000 -> 20.00, 6th 1,900 -> 19.00, 7th 1,000 -> 10.00; special 10.00
+    assert anas["draft"] == D("20.00") + D("19.00") + D("10.00") + D("10.00")
     assert services.employee_totals(world["company"], [world["adc1"]], datetime.date(2026, 12, 1)) == []
 
 

@@ -33,8 +33,8 @@ CATALOGUE = {
     "achievement_pct": Var("Achievement %", "achieved / target x 100.", "month", "116.67"),
     "work_days": Var("Working days", "Days in the period with at least one person rostered Working at the "
                                      "station.", "month", "28"),
-    "basis": Var("Daily basis", "achieved / work_days: the same figure for every working day.", "month",
-                 "1250"),
+    "basis": Var("Day's sales", "That day's net bills less credit notes at the station (unique customers on a "
+                                "customer profile). A day nobody is rostered pays no one.", "day", "1250"),
     "days_in_period": Var("Days in period", "Calendar days in the period (1 for a daily profile).", "month",
                           "30"),
     "days_in_month": Var("Days in month", "The same as days_in_period; kept so older schemes still work.", "month",
