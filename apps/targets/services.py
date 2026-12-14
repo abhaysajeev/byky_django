@@ -146,6 +146,25 @@ def customers_by_branch(company, branch_ids, first, last):
                 .values_list("branch_id", "n"))
 
 
+
+def customers_by_day(company, branch_ids, first, last):
+    """{(branch_id, day): unique customers that business day} on the orders that
+    count for sales (as customers_by_branch, one day at a time). The incentive's
+    basis on a customer profile (owner, 14 Dec 2026)."""
+    branch_ids = list(branch_ids)
+    if not branch_ids or last < first:
+        return {}
+    day_start = day_start_for(company)
+    since, until = business_window(company, first, last, day_start)
+    orders = counted(Order.objects.filter(
+        company=company, branch_id__in=branch_ids, status=OrderStatus.COMPLETED,
+        booked_at__gte=since, booked_at__lt=until), path="")
+    rows = (orders.annotate(day=_business_day("booked_at", company, day_start))
+            .values("branch_id", "day").annotate(n=Count("customer_id", distinct=True)).order_by()
+            .values_list("branch_id", "day", "n"))
+    return {(branch_id, day): n for branch_id, day, n in rows}
+
+
 def _sum(achieved, branch_id, first, last):
     return sum((v for (b, d), v in achieved.items() if b == branch_id and first <= d <= last), ZERO)
 
