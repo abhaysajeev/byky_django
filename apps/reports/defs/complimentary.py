@@ -14,6 +14,7 @@ request behind its discount, and the ride.
 
 from django.db.models import Exists, OuterRef, Prefetch
 
+from apps.rental.counted import counted
 from apps.rental.models import DiscountSource, OrderItem, OrderRequestKind
 from apps.rental.scoping import invoices_for
 from apps.reports import common
@@ -44,8 +45,9 @@ class ApprovedBillReport(Report):
 
     def bills(self, ctx):
         f = ctx.f
-        invoices = invoices_for(ctx.user).filter(discount_source__in=self.sources, voided_at__isnull=True,
-                                                 issued_at__gte=f.since, issued_at__lt=f.until)
+        # counted(): a bill cancelled afterwards (voided, its order cancelled) counts nowhere.
+        invoices = counted(invoices_for(ctx.user).filter(discount_source__in=self.sources,
+                                                         issued_at__gte=f.since, issued_at__lt=f.until))
         invoices = common.customer(common.cashier(common.place(invoices, f), f), f)
         if f.get("vehicle_no"):
             invoices = invoices.filter(Exists(OrderItem.objects.filter(common.vehicle_q(f),

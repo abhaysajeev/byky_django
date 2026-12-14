@@ -44,6 +44,7 @@ def void(**fields):
     """Cancel the settled bill afterwards, as requests.cancel_settled does."""
     Invoice.objects.update(voided_at=timezone.now(), voided_by=User.objects.get(username="opr001"),
                            void_reason="Test", **fields)
+    Order.objects.update(status="cancelled", cancelled_at=timezone.now())
 
 
 # -- Cancelled Orders -------------------------------------------------------------------
