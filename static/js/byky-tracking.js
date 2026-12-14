@@ -446,10 +446,12 @@
   if (!live) return;
 
   /* Status Tracking, live like Live Monitoring (client, 20 Nov 2026): a
-     station whose figures changed since the last look moves to the top, most
-     recent first, and glows; its missing star pulses when the count went up;
-     a total that changed bumps. The order of changed stations is kept for the
-     visit. */
+     station whose figures changed since the last look glows; its missing star
+     pulses when the count went up; a total that changed bumps. Rows keep fixed
+     groups (client, 14 Dec 2026): Missing, On alert, Normal, Antenna offline
+     (data-group, views.status_group). A changed station moves to the top of
+     its own group only, most recent first, kept for the visit; so a rent
+     change never lifts a station above missing or alert ones. */
   var grid = live.hasAttribute('data-status-grid');
   var raised = [];                              // station ids, most recently changed first
   function snapshot() {
@@ -481,11 +483,17 @@
       if (at > -1) raised.splice(at, 1);
       raised.unshift(id);
     });
-    // raised stations first, in the order they changed; the rest keep the server's order
-    raised.slice().reverse().forEach(function (id) {
-      var tr = body.querySelector('tr[data-station="' + id + '"]');
-      if (tr) body.insertBefore(tr, body.firstChild);
+    // by group; within it raised stations first, in the order they changed; the rest keep the server's order
+    var rows = Array.prototype.slice.call(body.querySelectorAll('tr[data-station]'));
+    var server = new Map(rows.map(function (tr, n) { return [tr, n]; }));
+    function rank(tr) {
+      var at = raised.indexOf(tr.dataset.station);
+      return at > -1 ? at : raised.length;
+    }
+    rows.sort(function (a, b) {
+      return ((+a.dataset.group || 9) - (+b.dataset.group || 9)) || (rank(a) - rank(b)) || (server.get(a) - server.get(b));
     });
+    rows.forEach(function (tr) { body.appendChild(tr); });
     live.querySelectorAll('[data-status-total]').forEach(function (el) {
       var key = el.dataset.statusTotal;
       if (before.totals[key] !== undefined && before.totals[key] !== el.querySelector('dd').textContent.trim()) {
