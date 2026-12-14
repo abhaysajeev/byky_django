@@ -1,14 +1,16 @@
 {% load static %}{% comment %}
-The receipt's letterhead -- invoice and credit note, preview and A4 (client,
-24 Nov 2026): the company's legal name, the station's place under it,
-the logo on the right. Takes `company`, `station`, `emirate`.
+The receipt's letterhead -- invoice and credit note, preview and A4: the
+station's receipt text from its device settings (owner, 14 Dec 2026, as the
+legacy RMS_PRINT_INVOICE printed it). The company's legal name (Additional
+Header 1 and 2), the station (Header 1) and the line under it (Header 2 --
+the emirate, or a PO box / comment number), the logo on the right. Takes
+`head` (apps/rental/letterhead.py).
 {% endcomment %}
 <div class="bill-head">
   <div class="bill-head-text">
-    {% if company %}<div class="bill-company">{{ company|upper }}</div>{% endif %}
-    <div class="bill-place">
-      <span>{{ station|upper }}{% if emirate %}, {{ emirate|upper }}{% endif %}</span>
-    </div>
+    {% for line in head.company_lines %}<div class="bill-company">{{ line|upper }}</div>{% endfor %}
+    <div class="bill-place"><span>{{ head.station|upper }}</span></div>
+    {% if head.place %}<div class="bill-place-sub">{{ head.place|upper }}</div>{% endif %}
   </div>
   <img class="bill-logo" src="{% static 'img/branding/byky-logo.png' %}" alt="BYKY" />
 </div>
