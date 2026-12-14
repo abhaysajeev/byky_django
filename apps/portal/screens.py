@@ -451,7 +451,9 @@ class PrivilegeSave(PrivilegeWriteView):
             for page in pages:
                 permission = existing.get(page.pk)
                 if permission is None:
-                    continue
+                    # A page shipped after the role joined this module has no row
+                    # yet; the grid showed its boxes, so a tick must stick.
+                    permission = RolePermission(role=role, page=page)
                 ticked = set(grants.get(page.code) or []) & set(page.actions)
                 for action in privileges.ACTION_ORDER:
                     setattr(permission, f"can_{action}", action in ticked)
