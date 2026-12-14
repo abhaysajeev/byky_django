@@ -58,7 +58,7 @@
         </tr></thead>
         <tbody>
           {% for r in rows %}
-          <tr class="scr-x-row" data-station="{{ r.id }}" data-sig="{{ r.sig }}" data-missing="{{ r.missing }}" data-station-url="{% url 'tracking-status-station' r.id %}" data-station-name="{{ r.name }}">
+          <tr class="scr-x-row" data-station="{{ r.id }}" data-sig="{{ r.sig }}" data-missing="{{ r.missing }}" data-group="{{ r.group }}" data-station-url="{% url 'tracking-status-station' r.id %}" data-station-name="{{ r.name }}">
             <td data-label="Station"><a class="scr-x-name" href="?branch={{ r.id }}" data-station-open>{{ r.name }}</a>{% if r.closed %}<span class="scr-x-sub">Closed now</span>{% endif %}</td>
             <td data-label="Last updated" class="muted">{% if r.last_updated %}{{ r.last_updated|date:"d/m/Y" }}<span class="scr-x-sub">{{ r.last_updated|date:"h:i:s A" }}</span>{% else %}—{% endif %}</td>
             <td data-label="Tags read" class="c">{% include "tracking/_status_count.html" with n=r.tags_read show="tags_read" label="tags read" tone=r.tags_short %}</td>
