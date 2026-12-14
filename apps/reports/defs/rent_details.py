@@ -214,7 +214,9 @@ class RentDetails(Report):
             first=start + 1 if stop > start else 0, last=stop, size=size,
             note=VEHICLE_NOTE if f.any_vehicle else "",
             kpis=[Kpi("Orders", size, COUNT), Kpi("Vehicles", totals["_vehicles"], COUNT),
-                  Kpi("Net amount", totals["net"]), Kpi("Collected", totals["collected"])],
+                  Kpi("Net amount", totals["net"]), Kpi("Collected", totals["collected"]),
+                  # Client, 14 Dec 2026: the whole range's, as the TOTAL row shows them.
+                  Kpi("Balance to pay", totals["balance"]), Kpi("Credit notes", totals["credit"])],
         )
 
     def _row(self, order, ctx, paid, refs, credit):
