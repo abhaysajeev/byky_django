@@ -203,10 +203,40 @@ def station_status(branches, now=None):
         contacts = [c for c in (engine._contact(r) for r in station_readers) if c]
         # a mapped reader that is switched off reads as offline
         antenna = "online" if any(r.online for r in station_readers) else "offline"
-        rows.append({"id": branch.pk, "name": branch.name, "vehicles": len(mine), "closed": closed,
-                     "last_updated": max(contacts) if contacts else None, "antenna": antenna, **counts})
-    rows.sort(key=lambda r: (r["antenna"] != "online", -r["missing"], r["name"].lower()))
+        missed = [p.since for p in mine if p.state == PresenceState.MISSING and p.since]
+        row = {"id": branch.pk, "name": branch.name, "vehicles": len(mine), "closed": closed,
+               "last_updated": max(contacts) if contacts else None, "antenna": antenna, **counts,
+               "missing_since": max(missed) if missed and counts["missing"] else None}
+        row["group"] = status_group(row)
+        rows.append(row)
+    rows.sort(key=status_priority)
     return rows
+
+
+# Client, 14 Dec 2026: missing, then on alert, always on top. A live change moves a
+# station only within its group (byky-tracking.js settle()). An offline reader's
+# counts can't be trusted, so it sits last whatever they say.
+GROUP_MISSING, GROUP_ALERT, GROUP_NORMAL, GROUP_OFFLINE = 1, 2, 3, 4
+
+
+def status_group(row):
+    if row["antenna"] != "online":
+        return GROUP_OFFLINE
+    if row["missing"]:
+        return GROUP_MISSING
+    if row["alert"]:
+        return GROUP_ALERT
+    return GROUP_NORMAL
+
+
+def status_priority(row):
+    """Sort key: by group; in Missing the newest missing first, in On alert the
+    most on alert first; then most missing, then name."""
+    group = row["group"]
+    since = row.get("missing_since")
+    newest = -since.timestamp() if group == GROUP_MISSING and since else 0
+    alerts = -row["alert"] if group == GROUP_ALERT else 0
+    return (group, newest, alerts, -row["missing"], row["name"].lower())
 
 
 # The grid's clickable counts (client, 4 Dec 2026): each opens the station dialog
