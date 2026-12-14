@@ -28,7 +28,8 @@ def station_settings(branch, **fields):
     """The station's active settings, with these receipt fields."""
     row = DeviceSettings.objects.filter(branch=branch, is_active=True).first()
     if row is None:
-        row = DeviceSettings(branch=branch, settings_code=f"S-{branch.pk}", order_no_prefix=f"P{branch.pk}",
+        # The prefix is at most 5 characters, whatever the branch id.
+        row = DeviceSettings(branch=branch, settings_code=f"S-{branch.pk}", order_no_prefix=f"Q{branch.pk % 10000}",
                              header_1="x", header_2="x", footer_1="x", approval_status=ApprovalStatus.APPROVED)
     for name, value in fields.items():
         setattr(row, name, value)
