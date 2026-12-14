@@ -76,6 +76,55 @@ def test_a_closed_station_shows_zero(client_in, station, monkeypatch):
     row = client_in.get(reverse("tracking-status")).context["rows"][0]
     assert row["closed"] and row["vehicles"] == 6
     assert (row["available"], row["alert"], row["missing"], row["rent"], row["test"], row["tags_read"]) == (0,) * 6
+    assert row["group"] == views.GROUP_NORMAL and row["missing_since"] is None
+
+
+# -- Priority groups (client, 14 Dec 2026): missing, then on alert, always on top ----
+
+def _row(name, *, missing=0, alert=0, antenna="online", since=None):
+    row = {"name": name, "missing": missing, "alert": alert, "antenna": antenna, "missing_since": since}
+    row["group"] = views.status_group(row)
+    return row
+
+
+def _ordered(*rows):
+    return [r["name"] for r in sorted(rows, key=views.status_priority)]
+
+
+def test_missing_then_alert_then_normal_then_offline():
+    assert _ordered(
+        _row("Normal"), _row("Offline", missing=5, antenna="offline"),
+        _row("Alert", alert=3), _row("Missing", missing=1, since=timezone.now()),
+    ) == ["Missing", "Alert", "Normal", "Offline"]
+
+
+def test_in_missing_the_newest_missing_comes_first():
+    now = timezone.now()
+    assert _ordered(
+        _row("Old many", missing=9, since=now - datetime.timedelta(hours=2)),
+        _row("New one", missing=1, since=now - datetime.timedelta(minutes=1)),
+    ) == ["New one", "Old many"]
+
+
+def test_in_alert_the_most_on_alert_comes_first():
+    assert _ordered(_row("Two", alert=2), _row("Five", alert=5), _row("Abc")) == ["Five", "Two", "Abc"]
+
+
+def test_normal_stations_go_by_name():
+    assert _ordered(_row("zabeel"), _row("Al Ain")) == ["Al Ain", "zabeel"]
+
+
+def test_a_station_with_missing_is_in_the_missing_group_with_its_newest_time(client_in, world, station):
+    row = client_in.get(reverse("tracking-status")).context["rows"][0]
+    assert row["group"] == views.GROUP_MISSING
+    assert row["missing_since"] == VehiclePresence.objects.get(vehicle=station["MI1"]).since
+    assert f'data-group="{views.GROUP_MISSING}"' in client_in.get(reverse("tracking-status")).content.decode()
+
+
+def test_an_offline_reader_puts_its_station_last_whatever_it_counts(client_in, world, station):
+    Reader.objects.filter(device_id="190619101016089").update(online=False)
+    row = client_in.get(reverse("tracking-status")).context["rows"][0]
+    assert row["missing"] == 1 and row["group"] == views.GROUP_OFFLINE
 
 
 def test_the_search_is_state_then_branch(client_in, world, station):
