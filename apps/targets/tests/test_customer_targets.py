@@ -118,3 +118,14 @@ def test_the_drawer_saves_a_whole_number_of_customers(client_in, world):
     assert bad.status_code == 400 and "whole number" in bad.json()["errors"][0]["message"]
     assert good.json()["ok"] is True
     assert Target.objects.get().kind == CUSTOMERS
+
+
+def test_customers_by_day_counts_each_day_on_its_own(world, visit):
+    """The incentive basis on a customer profile (owner, 14 Dec 2026)."""
+    visit(3, 1)
+    visit(3, 1)                                       # twice the same day: once
+    visit(3, 2)
+    visit(4, 1)                                       # the same customer another day counts again
+    visit(4, 3, status=OrderStatus.CANCELLED)
+    by_day = services.customers_by_day(world["company"], [world["adc1"].pk], local(1).date(), local(30).date())
+    assert by_day == {(world["adc1"].pk, local(3).date()): 2, (world["adc1"].pk, local(4).date()): 1}

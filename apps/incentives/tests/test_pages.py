@@ -41,7 +41,8 @@ def test_every_page_renders(client_in, world, run, scheme):  # noqa: F811
         response = client_in.get(url)
         assert response.status_code == 200, url
     page = client_in.get(reverse("incentives-run", args=[run.pk])).content.decode()
-    assert "1,250.00" in page and "62.51" in page and "Approve" in page
+    assert "Sales on rostered days" in page and "72.50" in page and "Approve" in page
+    assert "Daily basis" not in page and "No duty rostered" not in page
 
 
 @pytest.fixture
@@ -121,7 +122,7 @@ def test_the_live_check_and_try_it(client_in, world, example):  # noqa: F811
         "branch": world["adc1"].pk, "date": "2026-11-06", "pays_when": "achieved >= target",
         "components": [{"name": "Primary", "applies_to": "primary", "formula": "basis * 1%"}]}).json()
     assert tried["ok"], tried
-    assert {p["name"]: p["amount"] for p in tried["people"]}["Anas"] == "12.5"
+    assert {p["name"]: p["amount"] for p in tried["people"]}["Anas"] == "15"           # the 6th's 1,500 x 1%
 
 
 def test_writes_need_their_rights(client_in, world, run):
@@ -171,3 +172,11 @@ def test_a_new_scheme_starts_with_the_usual_components(client_in, world, scheme)
     own = client_in.get(reverse("incentives-scheme-edit", args=[scheme.pk])).context["data"]["components"]
     assert own == [{"name": c.name, "applies_to": c.applies_to, "formula": c.formula}
                    for c in scheme.components.all()]
+
+
+
+def test_a_day_nobody_was_rostered_shows_on_the_run(client_in, world, staff, example, sale):  # noqa: F811
+    sale(local(3), "800")
+    run = services.calculate(world["adc1"], NOV, staff, now=AFTER)
+    page = client_in.get(reverse("incentives-run", args=[run.pk])).content.decode()
+    assert "No duty rostered: nothing paid for this day." in page and "Day's sales 800.00" in page
