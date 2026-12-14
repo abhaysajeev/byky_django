@@ -236,19 +236,27 @@ PAGES = [
      ["read", "print"], 4, False),
     ("reports.card_discount_details", "reports", "Card Discount Details", "reports-card-discount-details",
      ["read", "print"], 5, False),
-    ("reports.credit_note_details", "reports", "Credit Note Details", "reports-credit-note-details",
+    # The regular, manager-approved discount (client, 14 Dec 2026).
+    ("reports.discount_details", "reports", "Discount Details", "reports-discount-details",
      ["read", "print"], 6, False),
-    ("reports.customer_wise_rent", "reports", "Customer Wise Rent", "reports-customer-wise-rent",
+    ("reports.credit_note_details", "reports", "Credit Note Details", "reports-credit-note-details",
      ["read", "print"], 7, False),
+    ("reports.customer_wise_rent", "reports", "Customer Wise Rent", "reports-customer-wise-rent",
+     ["read", "print"], 8, False),
     # Sidebar name shortened to fit; the page and its export keep the client's full title.
     ("reports.customer_wise_card", "reports", "Customer Discount Cards", "reports-customer-wise-card",
-     ["read", "print"], 8, False),
-    ("reports.vehicle_details", "reports", "Vehicle Details", "reports-vehicle-details", ["read", "print"], 9, False),
-    ("reports.asset_details", "reports", "Asset Details", "reports-asset-details", ["read", "print"], 10, False),
+     ["read", "print"], 9, False),
+    ("reports.vehicle_details", "reports", "Vehicle Details", "reports-vehicle-details", ["read", "print"], 10, False),
+    ("reports.asset_details", "reports", "Asset Details", "reports-asset-details", ["read", "print"], 11, False),
     # Settled bills a system administrator cancelled (owner, 6 Nov 2026): the one
     # place their money is shown -- it counts nowhere else.
     ("reports.cancelled_invoices", "reports", "Cancelled Invoices", "reports-cancelled-invoices",
-     ["read", "print"], 11, False),
+     ["read", "print"], 12, False),
+    # Orders cancelled before settle, and rides given free (client, 14 Dec 2026).
+    ("reports.cancelled_orders", "reports", "Cancelled Orders", "reports-cancelled-orders",
+     ["read", "print"], 13, False),
+    ("reports.complimentary_orders", "reports", "Complimentary Orders", "reports-complimentary-orders",
+     ["read", "print"], 14, False),
     # Which roles see which reports (owner, 3 Nov 2026: company admins use custom roles).
     ("reports.privileges", "reports", "Privileges", "reports-privileges", ["read", "update"], 99, False),
 
