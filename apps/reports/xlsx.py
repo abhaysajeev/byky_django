@@ -14,10 +14,13 @@ real Excel date-times -- so the sheet can be summed and sorted.
 """
 
 import io
+from copy import copy
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.cell_range import CellRange
+from openpyxl.worksheet.merge import MergedCell, MergedCellRange
 
 from apps.reports.base import COUNT, DATA, DATE, DATETIME, MONEY, PERCENT
 
@@ -92,17 +95,46 @@ def _write(ws, row, item, columns, places=3):
             value = item.label
         _cell(ws, row, c, value, column, total, places)
         if span > 1:
-            ws.merge_cells(start_row=row, start_column=c, end_row=row + span - 1, end_column=c)
-            ws.cell(row=row, column=c).alignment = TOP
-            for i in range(1, span):
-                ws.cell(row=row + i, column=c).border = GRID
+            _merge_down(ws, row, c, span)
     return row + span
+
+
+def _merge_down(ws, row, col, span):
+    """Merge one column of one order's rows -- what ws.merge_cells does, without
+    its two costs: checking the new range against every merge already on the
+    sheet (quadratic: a 1,600-order Rent Details passed the server's 30 s limit)
+    and re-deriving the edge borders. Our ranges never overlap -- each is one
+    column of one order's own rows -- and every cell gets the grid border here."""
+    coord = CellRange(min_col=col, min_row=row, max_col=col, max_row=row + span - 1).coord
+    ws.merged_cells.ranges.add(MergedCellRange(ws, coord))
+    ws.cell(row=row, column=col).alignment = TOP
+    for r in range(row + 1, row + span):
+        cell = MergedCell(ws, row=r, column=col)
+        _style(ws, cell)
+        ws._cells[(r, col)] = cell
 
 
 def _cell(ws, row, col, value, column, bold, places=3):
     cell = ws.cell(row=row, column=col, value=value)
-    cell.border = GRID
+    number_format = None
     if column.kind in FORMATS and value is not None and not isinstance(value, str):
-        cell.number_format = money_format(places) if column.kind == MONEY else FORMATS[column.kind]
+        number_format = money_format(places) if column.kind == MONEY else FORMATS[column.kind]
+    _style(ws, cell, number_format, bool(bold))
+
+
+def _style(ws, cell, number_format=None, bold=False):
+    """Grid border, number format and bold on a cell. Each mix is built once per
+    sheet and copied after: openpyxl re-indexes a style on every attribute set,
+    which cost seconds on a large export."""
+    styles = ws.__dict__.setdefault("_byky_styles", {})
+    key = (number_format, bold)
+    found = styles.get(key)
+    if found is not None:
+        cell._style = copy(found)
+        return
+    cell.border = GRID
+    if number_format:
+        cell.number_format = number_format
     if bold:
         cell.font = BOLD
+    styles[key] = copy(cell._style)
