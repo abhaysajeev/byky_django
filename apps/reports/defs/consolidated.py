@@ -92,6 +92,11 @@ class Consolidated(Report):
                                                             status=OrderRequestStatus.USED)),
             )
         )
+        # Swaps done as a remove plus an add count too (owner, 14 Dec 2026), the
+        # same rule as Replacement Details.
+        swaps = common.swap_pairs(o.pk for o in orders)
+        for order in orders:
+            order.replaced += len(swaps.get(order.pk, ()))
         settled = [o for o in orders if o.status == OrderStatus.COMPLETED and hasattr(o, "invoice")]
         paid = common.payments_by_order(o.pk for o in settled)
         credited = common.credit_notes_by_order(o.pk for o in settled)

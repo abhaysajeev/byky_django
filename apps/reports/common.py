@@ -2,6 +2,7 @@
 starting querysets, the filters every order report applies the same way, the
 payment-mode columns and how a person is named."""
 
+import datetime
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -13,6 +14,8 @@ from apps.rental.counted import counted
 from apps.rental.models import (
     CreditNote,
     CreditNoteStatus,
+    OrderAction,
+    OrderEvent,
     OrderItemStatus,
     Payment,
     PaymentKind,
@@ -21,6 +24,41 @@ from apps.reports.base import MONEY, ZERO, Column
 
 # The lines that bill: out now, or back. Replaced, removed and cancelled lines do not.
 BILLING = (OrderItemStatus.ACTIVE, OrderItemStatus.RETURNED)
+
+# A replacement done as a remove and an add (owner, 14 Dec 2026): on live 275 of
+# 276 swaps were a remove plus an add on the same order, every pair within 2
+# minutes. A remove and an add this close, either way round, are one swap.
+PAIR_WINDOW = datetime.timedelta(minutes=5)
+
+
+def pair_remove_add(events):
+    """[(remove, add)] from one order's remove and add events, one to one:
+    removes in time order, each taking the nearest unused add within
+    PAIR_WINDOW before or after it -- the earlier add on a tie. A leftover add
+    is an extra vehicle, a leftover remove a plain removal; neither is a swap."""
+    key = lambda e: (e.happened_at, str(e.pk))  # noqa: E731
+    removes = sorted((e for e in events if e.action == OrderAction.REMOVE), key=key)
+    adds = sorted((e for e in events if e.action == OrderAction.ADD), key=key)
+    pairs = []
+    for remove in removes:
+        near = [a for a in adds if abs(a.happened_at - remove.happened_at) <= PAIR_WINDOW]
+        if near:
+            add = min(near, key=lambda a: abs(a.happened_at - remove.happened_at))   # stable: earlier wins
+            adds.remove(add)
+            pairs.append((remove, add))
+    return pairs
+
+
+def swap_pairs(order_ids):
+    """{order id: [(remove, add)]} -- every remove-and-add swap on these
+    orders. Reads all their remove and add events, so a pair is always made
+    from the whole order, never from a slice cut by a date range."""
+    events = defaultdict(list)
+    for e in (OrderEvent.objects.filter(order_id__in=list(order_ids),
+                                        action__in=[OrderAction.REMOVE, OrderAction.ADD])
+              .select_related("user__employee", "item__vehicle", "new_item__vehicle")):
+        events[e.order_id].append(e)
+    return {order_id: pairs for order_id, evs in events.items() if (pairs := pair_remove_add(evs))}
 
 
 @dataclass

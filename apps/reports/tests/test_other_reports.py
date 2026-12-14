@@ -4,6 +4,7 @@ filters, company isolation and each export's title and headers."""
 
 import datetime
 import io
+from types import SimpleNamespace
 
 import openpyxl
 import pytest
@@ -23,6 +24,7 @@ from apps.rental.models import (
 )
 from apps.rental.tests import test_manager_reports as mr
 from apps.rental.tests import test_order_requests as rq
+from apps.reports import common
 from apps.reports.tests.helpers import DAY, data, page_rows, web
 from core.enums import ApprovalStatus
 from core.ids import uuid7
@@ -76,6 +78,110 @@ def test_replacement_filters_by_either_vehicle_and_the_time(web, replaced):
     assert data(web, "replacement-details", vehicle_no="MO 42")["count"] == 1
     assert data(web, "replacement-details", vehicle_no="DC 02")["count"] == 0
     assert data(web, "replacement-details", **{"from": "2026-10-02T16:21"})["count"] == 0
+
+
+# -- Replacement as a remove plus an add (owner, 14 Dec 2026) ------------------------------
+
+
+def _ev(action, minute, pk):
+    return SimpleNamespace(action=action, pk=pk,
+                           happened_at=datetime.datetime(2026, 10, 2, 16, 0) + datetime.timedelta(minutes=minute))
+
+
+def _pairs(*events):
+    return [(r.pk, a.pk) for r, a in common.pair_remove_add(list(events))]
+
+
+def test_a_remove_and_an_add_pair_either_way_round_within_the_window():
+    assert _pairs(_ev("remove", 0, "r"), _ev("add", 1, "a")) == [("r", "a")]
+    assert _pairs(_ev("add", 0, "a"), _ev("remove", 1, "r")) == [("r", "a")]
+    assert _pairs(_ev("remove", 0, "r"), _ev("add", 5, "a")) == [("r", "a")]          # the edge counts
+    assert _pairs(_ev("remove", 0, "r"), _ev("add", 6, "a")) == []
+    assert _pairs(_ev("remove", 0, "r")) == [] and _pairs(_ev("add", 0, "a")) == []
+
+
+def test_pairing_is_one_to_one_nearest_add_first():
+    # A second add inside the window is an extra vehicle, not a second swap.
+    assert _pairs(_ev("remove", 0, "r"), _ev("add", 3, "far"), _ev("add", 1, "near")) == [("r", "near")]
+    # A tie goes to the earlier add.
+    assert _pairs(_ev("remove", 2, "r"), _ev("add", 3, "after"), _ev("add", 1, "before")) == [("r", "before")]
+    # Two swaps close together pair in time order.
+    assert _pairs(_ev("remove", 0, "r1"), _ev("remove", 1, "r2"), _ev("add", 2, "a1"), _ev("add", 3, "a2")) == [
+        ("r1", "a1"), ("r2", "a2")]
+
+
+def _swap(order, old, vehicle, remove_at, add_at, user, add_user=None):
+    """`old` taken off at remove_at and `vehicle` added at add_at -- two calls."""
+    OrderItem.objects.filter(pk=old.pk).update(status=OrderItemStatus.REMOVED, end_time=remove_at)
+    new = OrderItem.objects.create(id=uuid7(), order=order, vehicle=vehicle, package_minutes=60,
+                                   start_time=add_at, expected_end_time=add_at + datetime.timedelta(hours=1),
+                                   base_fare=old.base_fare)
+    OrderEvent.objects.create(id=uuid7(), order=order, action=OrderAction.REMOVE, request_hash="t", response={},
+                              happened_at=remove_at, user=user, item=old)
+    OrderEvent.objects.create(id=uuid7(), order=order, action=OrderAction.ADD, request_hash="t", response={},
+                              happened_at=add_at, user=add_user or user, new_item=new)
+    return new
+
+
+@pytest.fixture
+def removed_and_added(web, world, token, shop):
+    """Order 233: MO 42 removed at 16:20, MO 41 added at 16:21 -- a swap."""
+    booked = book(web, world, shop, token, vehicles=("mo42",), number=233)
+    order = Order.objects.get(order_no=booked["order_no"])
+    _swap(order, order.items.get(), shop["mo41"], at(world, "16:20"), at(world, "16:21"),
+          User.objects.get(username="opr001"))
+    return order
+
+
+def test_a_remove_plus_an_add_is_listed_as_a_replacement(web, removed_and_added):
+    d = data(web, "replacement-details")
+
+    [row] = cells(d)
+    assert (row["old"], row["new"], row["vehicle_status"]) == ("MO 42", "MO 41", "Replaced")
+    assert row["replaced_at"] == "02/10/2026 04:21:00 PM" and row["replaced_by"].startswith("Rashed")
+    assert {k["label"]: k["value"] for k in d["kpis"]}["Replacements"] in (1, "1")
+
+
+def test_an_add_too_far_from_the_remove_is_not_a_replacement(web, world, token, shop):
+    booked = book(web, world, shop, token, vehicles=("mo42",), number=234)
+    order = Order.objects.get(order_no=booked["order_no"])
+    _swap(order, order.items.get(), shop["mo41"], at(world, "16:20"), at(world, "16:26"),
+          User.objects.get(username="opr001"))
+    assert data(web, "replacement-details")["count"] == 0
+
+
+def test_a_replace_call_and_a_pair_on_one_order_are_two_rows(web, world, token, shop, replaced):
+    new = replaced.items.get(vehicle=shop["mo41"])
+    _swap(replaced, new, shop["dc02"], at(world, "16:40"), at(world, "16:41"), User.objects.get(username="opr001"))
+
+    d = data(web, "replacement-details")
+    assert [(r["old"], r["new"]) for r in cells(d)] == [("MO 42", "MO 41"), ("MO 41", "DC 02")]
+    kpis = {k["label"]: k["value"] for k in d["kpis"]}
+    assert str(kpis["Replacements"]) == "2" and str(kpis["Orders"]) == "1"
+
+
+def test_a_pair_is_dated_by_its_add(web, removed_and_added):
+    assert data(web, "replacement-details", **{"from": "2026-10-02T16:21"})["count"] == 1
+    assert data(web, "replacement-details", **{"to": "2026-10-02T16:20"})["count"] == 0
+
+
+def test_pair_filters_vehicle_either_side_and_who_did_it(web, world, token, shop):
+    booked = book(web, world, shop, token, vehicles=("mo42",), number=235)
+    order = Order.objects.get(order_no=booked["order_no"])
+    other = User.objects.get(username="rep.user")
+    _swap(order, order.items.get(), shop["mo41"], at(world, "16:20"), at(world, "16:21"),
+          User.objects.get(username="opr001"), add_user=other)
+
+    assert data(web, "replacement-details", vehicle_no="MO 42")["count"] == 1
+    assert data(web, "replacement-details", vehicle_no="MO 41")["count"] == 1
+    assert data(web, "replacement-details", vehicle_no="DC 02")["count"] == 0
+    assert data(web, "replacement-details", cashier=other.pk)["count"] == 1        # the add's user
+    assert data(web, "replacement-details", cashier=User.objects.get(username="opr001").pk)["count"] == 1
+
+
+def test_consolidated_counts_a_remove_plus_an_add_as_replaced(web, removed_and_added):
+    [row] = cells(data(web, "consolidated"))
+    assert row["replaced"] == 1
 
 
 # -- Card Discount Details ---------------------------------------------------------------
