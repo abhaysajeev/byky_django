@@ -50,6 +50,14 @@ def scoped_schemes(user):
     return Scheme.objects.filter(company__in=companies_for(user))
 
 
+# A new scheme starts with the usual pay lines (owner, 14 Dec 2026), editable
+# like any other; edit and Copy keep the scheme's own.
+DEFAULT_COMPONENTS = (
+    {"name": "Primary cashier", "applies_to": AppliesTo.PRIMARY, "formula": "basis * 1%"},
+    {"name": "Tier 2 share", "applies_to": AppliesTo.TIER2, "formula": "basis * 1% / max(tier2, 2)"},
+)
+
+
 def scoped_profiles(user):
     return TargetProfile.objects.filter(company__in=companies_for(user)).select_related("company")
 
@@ -278,7 +286,7 @@ class SchemeFormView(IncentivesScreen):
             "variables": [{"name": v.name, "formula": v.formula} for v in scheme.variables.all()] if scheme else [],
             "components": [{"name": c.name, "applies_to": c.applies_to, "formula": c.formula}
                            for c in scheme.components.all()] if scheme else
-            [{"name": "", "applies_to": AppliesTo.PRIMARY, "formula": ""}],
+            [dict(row) for row in DEFAULT_COMPONENTS],
         }
         profiles = [p for p in scoped_profiles(self.request.user).prefetch_related("assignments__branch")
                     if p.is_active or (scheme and p.pk == scheme.profile_id)]

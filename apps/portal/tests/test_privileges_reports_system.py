@@ -92,3 +92,21 @@ def test_the_migration_grants_both_screens_to_roles_that_manage_privileges(compa
         row = RolePermission.objects.get(role=manager, page__code=code)
         assert (row.can_read, row.can_update) == (True, True)
         assert not RolePermission.objects.filter(role=plain, page__code=code).exists()
+
+
+def test_a_page_shipped_after_the_role_joined_still_saves(admin, clerk):
+    """Live, 14 Dec 2026: a report added in a later release had no row for roles
+    already on Reports, so its tick was dropped on Save."""
+    post_json(admin, "/portal/privileges/add/", {"role": clerk.pk, "module": "reports"})
+    # As if these two pages shipped after the role was added.
+    RolePermission.objects.filter(role=clerk, page__code__in=["reports.rent_summary",
+                                                              "reports.consolidated"]).delete()
+
+    response = post_json(admin, "/portal/privileges/save/", {
+        "role": clerk.pk, "module": "reports", "grants": {"reports.rent_summary": ["read", "print"]}})
+
+    assert response.status_code == 200
+    ticked = RolePermission.objects.get(role=clerk, page__code="reports.rent_summary")
+    assert (ticked.can_read, ticked.can_print, ticked.can_update) == (True, True, False)
+    unticked = RolePermission.objects.get(role=clerk, page__code="reports.consolidated")
+    assert not any(getattr(unticked, f"can_{a}") for a in ("read", "print", "update", "create", "delete"))
