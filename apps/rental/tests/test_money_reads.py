@@ -41,6 +41,8 @@ REVIEWED = {
     "apps/rental/views.py": (7, "lists and one-record views, void labelled; KPIs settled only"),
     "apps/reports/common.py": (6, "payments, references, credit notes counted(); payment_mode() only narrows an already-counted queryset"),
     "apps/reports/defs/cancelled_invoices.py": (2, "the ONE place cancelled orders' money is shown, on purpose"),
+    "apps/reports/defs/cancelled_orders.py": (1, "cancelled-before-settle orders' payments, shown on purpose (with Cancelled Invoices, the only places)"),
+    "apps/reports/defs/complimentary.py": (1, "approved-bill invoices counted(); Discount Details shares it"),
     "apps/reports/defs/consolidated.py": (2, "money only for COMPLETED orders"),
     "apps/reports/defs/credit_note.py": (1, "counted()"),
     "apps/reports/defs/customer_card.py": (1, "counted()"),

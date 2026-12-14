@@ -17,6 +17,8 @@ from apps.rental.models import (
     OrderAction,
     OrderEvent,
     OrderItemStatus,
+    OrderRequest,
+    OrderRequestStatus,
     Payment,
     PaymentKind,
 )
@@ -204,6 +206,22 @@ def credit_notes_by_order(order_ids):
     """{order_id: approved credit notes' total} -- none for a cancelled order."""
     return dict(counted(CreditNote.objects.filter(order_id__in=list(order_ids), status=CreditNoteStatus.APPROVED))
                 .values("order_id").annotate(total=Sum("net_amount")).order_by().values_list("order_id", "total"))
+
+
+def approved_requests(order_ids, kind):
+    """{order_id: the order's approved request of that kind} -- who asked, why,
+    who approved and where. One live request per order and kind
+    (uniq_live_request_per_order_kind), so at most one approved; the newest wins
+    if history ever holds more."""
+    rows = (OrderRequest.objects.filter(order_id__in=list(order_ids), kind=kind,
+                                        status=OrderRequestStatus.APPROVED)
+            .select_related("requested_by__employee", "decided_by__employee").order_by("decided_at"))
+    return {r.order_id: r for r in rows}
+
+
+def channel(request):
+    """Where a request was decided: Web / Manager app."""
+    return request.get_decided_channel_display() if request and request.decided_channel else None
 
 
 def order_status(order):
