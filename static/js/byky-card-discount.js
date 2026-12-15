@@ -222,16 +222,9 @@
     }
     syncEvery();
   });
-  function timePicker(el) {
-    if (typeof flatpickr === 'undefined' || el._flatpickr) return;
-    flatpickr(el, { enableTime: true, noCalendar: true, dateFormat: 'H:i', time_24hr: true,
-                    allowInput: true, minuteIncrement: 1, disableMobile: true });
-  }
-  function setTime(el, value) {
-    if (el._flatpickr) { if (value) el._flatpickr.setDate(value, false, 'H:i'); else el._flatpickr.clear(false); }
-    el.value = value || '';
-  }
-  [windowFrom, windowTo].forEach(timePicker);
+  /* The browser's own time picker, as on Branch Working Time: its value is
+     always "HH:MM" (24-hour), whatever clock it displays. */
+  function setTime(el, value) { el.value = value || ''; }
 
   function openWindow(key) {
     var existing = key && windows.filter(function (w) { return w.key === key; })[0];
