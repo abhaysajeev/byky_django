@@ -38,6 +38,12 @@ def _days(percent_by_day):
             for day, percent in percent_by_day]
 
 
+def _window(window_id, weekdays, start, end, percent):
+    return {"card_discount_window_id": window_id, "weekdays": list(weekdays),
+            "day_names": [WeekDay(day).label for day in weekdays],
+            "from_time": start, "to_time": end, "discount_percent": percent}
+
+
 _CARD_DISCOUNTS_SAMPLE = {
     "card_types": [
         {
@@ -51,6 +57,7 @@ _CARD_DISCOUNTS_SAMPLE = {
                             "is_active": True, "requires_approval": True, "fare_basis": "base",
                             "usage_type": "per_week", "usage_limit": 2,
                             "days": _days([(day, "15.00") for day in range(7)]),
+                            "time_windows": [_window(4, [0, 1, 2, 3, 4], "18:00", "20:00", "30.00")],
                         },
                     ],
                 },
@@ -63,6 +70,7 @@ _CARD_DISCOUNTS_SAMPLE = {
                             "is_active": True, "requires_approval": False, "fare_basis": "full",
                             "usage_type": "one_time", "usage_limit": None,
                             "days": _days([(4, "20.00"), (5, "25.00")]),
+                            "time_windows": [],
                         },
                     ],
                 },
@@ -82,7 +90,18 @@ discount and discounts of any validity are all included, each with its own
 * `usage_type` -- `one_time` (`usage_limit` null), `per_day`, `per_week`,
   `per_month`, `per_period`; `usage_limit` counts per customer.
 * `days` -- only the days the discount applies on; a missing day has none.
-  `weekday`: Monday = 0 … Sunday = 6.
+  `weekday`: Monday = 0 … Sunday = 6. Empty when the discount works in its
+  time windows only.
+* `time_windows` -- times the discount gives its own %; `[]` when none.
+  `weekdays` the days it is on (Monday = 0; every day = all seven), with their
+  names in `day_names`. `from_time` / `to_time` are `HH:MM` in the company's
+  local time; the end is exclusive (18:00–20:00 is 18:00 up to 19:59) and
+  always after the start -- no window runs past midnight. Two windows of one
+  discount never overlap on a shared day. Meaning: inside a window its %
+  replaces that day's %; outside every window the day's % applies, or none if
+  the day has none. Which moment of the rental is checked is the app's choice.
+  Send its `card_discount_window_id` with the claim (approval request or
+  settle) when one was used.
 * Dates `YYYY-MM-DD`; `discount_percent` a string with 2 decimals.
 """
 
@@ -122,7 +141,7 @@ class CardDiscountsView(APIView):
 
 def card_types_json(company):
     """The whole tree for one company, in four queries whatever its size."""
-    discounts = CardDiscount.objects.order_by("-valid_from", "pk").prefetch_related("days")
+    discounts = CardDiscount.objects.order_by("-valid_from", "pk").prefetch_related("days", "windows")
     grades = CardGrade.objects.order_by("name", "pk").prefetch_related(Prefetch("discounts", queryset=discounts))
     types = (CardType.objects.filter(company=company).order_by("name", "pk")
              .prefetch_related(Prefetch("grades", queryset=grades)))
@@ -151,6 +170,10 @@ def _discount_json(discount):
         "requires_approval": discount.requires_approval, "fare_basis": discount.fare_basis,
         "usage_type": discount.usage_type, "usage_limit": discount.usage_limit,
         "days": _days((day.weekday, str(day.discount_percent)) for day in discount.days.all()),
+        "time_windows": [
+            _window(w.pk, w.weekdays, f"{w.from_time:%H:%M}", f"{w.to_time:%H:%M}", str(w.discount_percent))
+            for w in discount.windows.all()
+        ],
     }
 
 
@@ -273,6 +296,9 @@ accepted from older app builds. `requested_at` is `YYYY-MM-DD HH:MM:SS`,
 company time. `remarks` (optional, up to 255) -- the operator's note for the
 approver; shown to the manager and on the web, and returned as
 `request_remarks` (the approver's own note is `remarks`).
+`card_discount_window_id` (optional) -- the discount's time window the % came
+from (`time_windows` in card-discounts); kept on the request with its times.
+An id not of this discount is ignored, never refused.
 
 One pending request per order at a time. A card discount stands **with** a manager
 discount on one bill (owner, 13 Nov 2026), and may be asked for while a complimentary
@@ -353,7 +379,9 @@ _STATUS_REQUEST = {
     "sync_id": "01923f8e-5b2a-7c3d-9e4f-a1b2c3d4e5f6", "order_id": "01923e1c-0a11-7b22-8c33-d4e5f6a7b8c9",
     "status": "approved",
     "card_discount_id": 12, "card_type_name": "Corporate", "card_grade_name": "Gold",
-    "bill_amount": "120.00", "discount_percent": "15.00", "discount_amount": "18.00", "net_amount": "102.00",
+    "bill_amount": "120.00", "discount_percent": "15.00",
+    "card_discount_window_id": None, "window_from_time": None, "window_to_time": None,
+    "discount_amount": "18.00", "net_amount": "102.00",
     "requested_at": "2026-09-30 17:05:00", "decided_at": "2026-09-30 17:09:42", "remarks": "Card checked",
     "request_remarks": "Regular customer, card shown",
     "revoked_at": None, "revoke_note": "",
@@ -464,6 +492,9 @@ def _status_row(claim, zone):
         "card_discount_id": claim.card_discount_id,
         "card_type_name": claim.card_type.name, "card_grade_name": claim.card_grade.name,
         "bill_amount": _amount(claim.bill_amount), "discount_percent": _percent(claim.discount_percent),
+        "card_discount_window_id": claim.card_discount_window_id,
+        "window_from_time": f"{claim.window_from_time:%H:%M}" if claim.window_from_time else None,
+        "window_to_time": f"{claim.window_to_time:%H:%M}" if claim.window_to_time else None,
         "discount_amount": _amount(claim.discount_amount), "net_amount": _amount(claim.net_amount),
         "requested_at": at(claim.requested_at), "decided_at": at(claim.decided_at),
         "remarks": claim.remarks, "request_remarks": claim.request_remarks,

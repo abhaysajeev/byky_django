@@ -63,6 +63,9 @@ class ApprovalRequest(serializers.Serializer):
                                           error_messages={"invalid": "must be a photo_id (UUID)"})
     # The operator's note for the approver (owner, 29 Oct 2026). Optional.
     remarks = text_field(max_length=255, required=False, allow_blank=True)
+    # The discount's time window the % came from, if any (owner, 15 Dec 2026).
+    # Optional; an id not of this discount is ignored, never refused.
+    card_discount_window_id = whole_number_field(required=False, allow_null=True)
 
 
 class ApprovalStatusRequest(serializers.Serializer):
