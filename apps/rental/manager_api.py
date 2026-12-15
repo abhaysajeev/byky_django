@@ -654,6 +654,7 @@ _CLAIM_ROW = {
     "card_photo_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=display",
     "card_photo_thumb_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=thumb",
     "discount_percent": "20.00", "fare_basis": "base",
+    "window_from_time": "18:00", "window_to_time": "20:00",
     "bill_amount": "100.00", "discount_amount": "20.00", "net_amount": "80.00",
     "branch_id": 3, "station": "Abu Dhabi Corniche 1",
     "requested_by": "Rashed", "requested_at": "2026-10-08 16:50:00",
