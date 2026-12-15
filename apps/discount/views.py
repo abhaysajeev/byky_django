@@ -141,11 +141,18 @@ class CardGradeDelete(company_writes.EntityDeleteView):
 
 def _days_label(discount):
     days = list(discount.days.all())
+    windows = len(discount.windows.all())
+    if not days:
+        return f"Time windows only · {windows}"
     if len(days) == 7 and len({d.discount_percent for d in days}) == 1:
-        return f"All days · {_pct(days[0].discount_percent)}"
-    by_day = {d.weekday: d for d in days}
-    return " · ".join(f"{WeekDay(day).label[:3]} {_pct(by_day[day].discount_percent)}"
-                      for day in UAE_WEEK if day in by_day)
+        label = f"All days · {_pct(days[0].discount_percent)}"
+    else:
+        by_day = {d.weekday: d for d in days}
+        label = " · ".join(f"{WeekDay(day).label[:3]} {_pct(by_day[day].discount_percent)}"
+                           for day in UAE_WEEK if day in by_day)
+    if windows:
+        label += f" · +{windows} time window{'s' if windows != 1 else ''}"
+    return label
 
 
 def _pct(value):
@@ -159,7 +166,7 @@ class CardDiscountListView(DiscountScreenView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         discounts = (recent_first(scoping.card_discounts_for(self.request.user))
-                     .select_related("card_grade__card_type").prefetch_related("days"))
+                     .select_related("card_grade__card_type").prefetch_related("days", "windows"))
         context.update({
             "rows": [
                 {
@@ -193,7 +200,7 @@ class CardDiscountFormView(DiscountScreenView):
         discount = None
         if self.kwargs.get("pk"):
             discount = (scoping.card_discounts_for(user).select_related("card_grade__card_type")
-                        .prefetch_related("days").filter(pk=self.kwargs["pk"]).first())
+                        .prefetch_related("days", "windows").filter(pk=self.kwargs["pk"]).first())
             if discount is None:
                 raise Http404("No such discount.")
 
@@ -212,6 +219,7 @@ class CardDiscountFormView(DiscountScreenView):
                       for t in sorted(types.values(), key=lambda t: t.name)],
             "grades": [{"id": g.pk, "name": g.name, "type": g.card_type_id} for g in grades],
             "days": [{"value": day.value, "label": day.label} for day in UAE_WEEK],
+            "window_days": [{"value": day.value, "short": day.label[:3]} for day in WeekDay],
             "promotions": [{"value": v, "label": label} for v, label, _, _ in services.PROMOTIONS],
             "usages": UsageType.choices,
             "companies": list(companies_for(user).filter(is_active=True).order_by("name").values("id", "name")),
@@ -226,7 +234,8 @@ def _discount_initial(discount, user):
     if discount is None:
         return {"pk": None, "company": None if user.sees_every_company else user.company_id,
                 "card_type": None, "card_grade": None, "valid_from": "", "valid_to": "",
-                "all_days": True, "all_days_percent": "", "days": [], "promotion": "auto_base",
+                "all_days": True, "all_days_percent": "", "days": [], "windows_only": False, "windows": [],
+                "promotion": "auto_base",
                 "usage_type": UsageType.ONE_TIME, "usage_limit": None, "is_active": True}
     days = list(discount.days.all())
     all_days = len(days) == 7 and len({d.discount_percent for d in days}) == 1
@@ -236,6 +245,10 @@ def _discount_initial(discount, user):
         "valid_from": discount.valid_from.isoformat(), "valid_to": discount.valid_to.isoformat(),
         "all_days": all_days, "all_days_percent": str(days[0].discount_percent) if all_days else "",
         "days": [] if all_days else [{"weekday": d.weekday, "percent": str(d.discount_percent)} for d in days],
+        "windows_only": not days,
+        "windows": [{"id": w.pk, "weekdays": list(w.weekdays), "from_time": f"{w.from_time:%H:%M}",
+                     "to_time": f"{w.to_time:%H:%M}", "percent": str(w.discount_percent)}
+                    for w in discount.windows.all()],
         "promotion": services.promotion_of(discount),
         "usage_type": discount.usage_type, "usage_limit": discount.usage_limit,
         "is_active": discount.is_active,
@@ -279,6 +292,7 @@ def _claim_row(claim, zone):
         "pk": claim.pk, "customer": claim.customer_name, "phone": claim.mobile_full,
         "card_type": claim.card_type.name, "grade": claim.card_grade.name,
         "card_number": claim.card_number, "percent": _pct(claim.discount_percent),
+        "window": claim.window_label,
         "fare_basis": claim.get_fare_basis_display(), "branch": claim.branch.name if claim.branch_id else "",
         "requested_by": claim.requested_by.display_name if claim.requested_by_id else "",
         "requested_at": requested, "status": claim.status, "status_label": claim.get_status_display(),
@@ -455,7 +469,8 @@ class _Echo:
 
 
 REDEMPTION_COLUMNS = ("Redeemed", "Customer", "Phone", "Card Type", "Card Grade", "Card No", "Discount %",
-                      "Fare", "Order", "Bill Amount", "Branch", "Requested By", "Approved By")
+                      "Fare", "Order", "Bill Amount", "Branch", "Requested By", "Approved By",
+                      "Time Window")
 
 
 class RedemptionExport(DiscountScreenView):
@@ -478,6 +493,7 @@ class RedemptionExport(DiscountScreenView):
                     c.branch.name if c.branch_id else "",
                     c.requested_by.display_name if c.requested_by_id else "",
                     c.decided_by.display_name if c.decided_by_id else "",
+                    c.window_label,
                 ])
 
         response = StreamingHttpResponse(rows(), content_type="text/csv; charset=utf-8")

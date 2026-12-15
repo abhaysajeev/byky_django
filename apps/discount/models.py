@@ -16,7 +16,7 @@ type the card number, which is kept on the claim.
 """
 
 from django.contrib.postgres.constraints import ExclusionConstraint
-from django.contrib.postgres.fields import RangeBoundary, RangeOperators
+from django.contrib.postgres.fields import ArrayField, RangeBoundary, RangeOperators
 from django.db import models
 from django.db.models import CheckConstraint, F, Q, UniqueConstraint
 
@@ -176,6 +176,39 @@ class CardDiscountDay(models.Model):
         return f"{self.get_weekday_display()} {self.discount_percent}%"
 
 
+class CardDiscountWindow(models.Model):
+    """A time window the discount gives its own % in (owner, 15 Dec 2026).
+
+    Only a master: the operator app decides whether a rental falls in a window
+    and applies the % (inside a window it replaces that day's %). Weekdays are
+    numbers, Monday = 0; every day is all seven. The end is exclusive and after
+    the start -- no window runs past midnight. Two windows of one discount
+    sharing a weekday may not overlap; services._parse refuses it (the rows are
+    always saved together with their discount). Saved by id, so an unchanged
+    window keeps the id a device may send back on a claim.
+    """
+
+    card_discount = models.ForeignKey(CardDiscount, on_delete=models.CASCADE, related_name="windows")
+    weekdays = ArrayField(models.IntegerField(choices=WeekDay.choices))
+    from_time = models.TimeField()
+    to_time = models.TimeField()
+    discount_percent = models.DecimalField("Discount %", max_digits=5, decimal_places=2)
+
+    class Meta:
+        db_table = "card_discount_window"
+        ordering = ["from_time", "pk"]
+        constraints = [
+            CheckConstraint(condition=Q(to_time__gt=F("from_time")), name="card_discount_window_order"),
+            CheckConstraint(condition=Q(weekdays__len__gt=0) & Q(weekdays__contained_by=list(WeekDay.values)),
+                            name="card_discount_window_weekdays"),
+            CheckConstraint(condition=Q(discount_percent__gt=0, discount_percent__lte=100),
+                            name="card_discount_window_percent"),
+        ]
+
+    def __str__(self):
+        return f"{self.from_time:%H:%M}–{self.to_time:%H:%M} {self.discount_percent}%"
+
+
 class ClaimStatus(models.TextChoices):
     PENDING = "pending", "Pending"
     APPROVED = "approved", "Approved"
@@ -215,6 +248,13 @@ class CardDiscountClaim(TimeStampedModel):
     discount_percent = models.DecimalField("Discount %", max_digits=5, decimal_places=2)
     fare_basis = models.CharField(max_length=4, choices=FareBasis.choices)
     requires_approval = models.BooleanField()
+    # The time window the device used, if any (owner, 15 Dec 2026) -- for
+    # display only; usage still counts once per discount. Its times are copied,
+    # so editing or deleting the window never rewrites the claim.
+    card_discount_window = models.ForeignKey(CardDiscountWindow, null=True, blank=True,
+                                             on_delete=models.SET_NULL, related_name="claims")
+    window_from_time = models.TimeField(null=True, blank=True)
+    window_to_time = models.TimeField(null=True, blank=True)
 
     customer = models.ForeignKey("rental.Customer", on_delete=models.PROTECT, related_name="card_claims")
     customer_name = models.CharField(max_length=200)
@@ -292,3 +332,10 @@ class CardDiscountClaim(TimeStampedModel):
 
     def __str__(self):
         return f"{self.customer_name} · {self.card_grade} · {self.get_status_display()}"
+
+    @property
+    def window_label(self):
+        """18:00–20:00 when the % came from a time window, else ""."""
+        if self.window_from_time is None or self.window_to_time is None:
+            return ""
+        return f"{self.window_from_time:%H:%M}–{self.window_to_time:%H:%M}"

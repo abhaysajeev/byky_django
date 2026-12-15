@@ -118,6 +118,8 @@ def claim_json(claim, zone):
         "card_type": claim.card_type.name, "card_grade": claim.card_grade.name,
         "card_number": claim.card_number, "card_photo": claim.card_photo or None, **card_photo_fields(claim),
         "discount_percent": str(claim.discount_percent), "fare_basis": claim.fare_basis,
+        "window_from_time": f"{claim.window_from_time:%H:%M}" if claim.window_from_time else None,
+        "window_to_time": f"{claim.window_to_time:%H:%M}" if claim.window_to_time else None,
         "bill_amount": _money(claim.bill_amount), "discount_amount": _money(claim.discount_amount),
         "net_amount": _money(claim.net_amount),
         "branch_id": claim.branch_id, "station": claim.branch.name if claim.branch_id else None,

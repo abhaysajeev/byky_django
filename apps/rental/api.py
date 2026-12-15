@@ -1321,7 +1321,9 @@ off in all.
   card-discount request (`request_sync_id` = the `sync_id` you sent to
   `card-discounts/approval`): it becomes redeemed;
 - `{card_discount_id, card_number, discount_percentage, discount_amount}` -- an
-  automatic discount: recorded as a new redemption.
+  automatic discount: recorded as a new redemption. Add
+  `card_discount_window_id` (optional) when the % came from one of the
+  discount's `time_windows`; an id not of this discount is ignored.
 
 Every other card-discount request on the order still pending, or approved but
 not applied, is cancelled.
@@ -1413,8 +1415,8 @@ _SETTLE_EXAMPLES = [
         "request_sync_id": "01923e2a-11aa-7b22-8c33-d4e5f6a7b8c9", "discount_percentage": "5.00",
         "discount_amount": "5.500"}}),
     _settle_example("automatic card discount", {"card_discount": {
-        "card_discount_id": 7, "card_number": "4111 22** **** 3344", "discount_percentage": "5.00",
-        "discount_amount": "5.500"}}),
+        "card_discount_id": 7, "card_discount_window_id": 4, "card_number": "4111 22** **** 3344",
+        "discount_percentage": "5.00", "discount_amount": "5.500"}}),
     _settle_example(
         "card + manager discount, both on the full 110.000",
         {"card_discount": {"request_sync_id": "01923e2a-11aa-7b22-8c33-d4e5f6a7b8c9", "discount_percentage": "5.00",
@@ -2296,8 +2298,8 @@ _LIST_CARD_DISCOUNT_SAMPLE = {
     "requested_at": "2026-10-02 16:50:00", "decided_by": None, "decided_channel": None, "decided_at": None,
     "decision_note": "", **_LIST_OTHER,
     "details": {"card_type": "Esaad", "card_grade": "Gold", "card_number": "ES-448812",
-                "discount_percent": "20.00", "bill_amount": "100.000", "discount_amount": "20.000",
-                "net_amount": "80.000"},
+                "discount_percent": "20.00", "window_from_time": "18:00", "window_to_time": "20:00",
+                "bill_amount": "100.000", "discount_amount": "20.000", "net_amount": "80.000"},
 }
 
 
@@ -2454,7 +2456,7 @@ _MANAGER_CARD_ROW = {
                 "card_photo": None, "card_photo_id": "01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51",
                 "card_photo_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=display",
                 "card_photo_thumb_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=thumb",
-                "discount_percent": "20.00",
+                "discount_percent": "20.00", "window_from_time": "18:00", "window_to_time": "20:00",
                 "fare_basis": "base", "bill_amount": "100.000", "discount_amount": "20.000",
                 "net_amount": "80.000"},
 }

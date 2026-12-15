@@ -63,7 +63,7 @@
           <div class="scr-detail-row"><span class="scr-detail-label">Card No</span><span class="scr-detail-value">{{ claim.card_number|default:"—" }}</span></div>
           <div class="scr-detail-row"><span class="scr-detail-label">Usage</span><span class="scr-detail-value">{{ usage }} · used {{ redeemed_count }}</span></div>
           <div class="scr-detail-row"><span class="scr-detail-label">Bill Amount</span><span class="scr-detail-value">{{ claim.bill_amount|money|default_if_none:"—" }}</span></div>
-          <div class="scr-detail-row"><span class="scr-detail-label">Discount</span><span class="scr-detail-value">{{ claim.percent }} · {{ claim.fare_basis }}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Discount</span><span class="scr-detail-value">{{ claim.percent }}{% if claim.window %} · {{ claim.window }}{% endif %} · {{ claim.fare_basis }}</span></div>
           <div class="scr-detail-row"><span class="scr-detail-label">Discount Amount</span><span class="scr-detail-value">{{ claim.discount_amount|money|default_if_none:"—" }}</span></div>
           <div class="scr-detail-row"><span class="scr-detail-label">Net Amount</span><span class="scr-detail-value">{{ claim.net_amount|money|default_if_none:"—" }}</span></div>
           <div class="scr-detail-row"><span class="scr-detail-label">Requested</span><span class="scr-detail-value">{{ claim.requested_at|date:"d M Y, H:i" }}{% if claim.requested_by %} · {{ claim.requested_by }}{% endif %}</span></div>
@@ -170,7 +170,7 @@
           <tr class="scr-mon-row" data-scr-href="{{ h.detail_url }}">
             <td><a class="scr-mon-time" href="{{ h.detail_url }}">{{ h.requested_at|date:"d M Y" }}<span>{{ h.requested_at|date:"H:i" }}</span></a></td>
             <td class="scr-state">{{ h.card_type }} · {{ h.grade }}</td>
-            <td class="scr-state">{{ h.percent }} · {{ h.fare_basis }}</td>
+            <td class="scr-state">{{ h.percent }}{% if h.window %} · {{ h.window }}{% endif %} · {{ h.fare_basis }}</td>
             <td class="scr-state">{{ h.order_no }}</td>
             <td class="scr-state">{{ h.branch|default:"—" }}</td>
             <td>
