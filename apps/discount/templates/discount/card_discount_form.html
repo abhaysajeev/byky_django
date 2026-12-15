@@ -157,7 +157,7 @@ what is saved.
           <h2 class="scr-form-title">Time Windows</h2>
           <span class="scr-package-count" data-cd-windows-count></span>
         </div>
-        <p class="scr-form-sub">Inside a window its % replaces that day's %. The operator app applies it.</p>
+        <p class="scr-form-sub">Inside a window its discount % replaces that day's discount %.</p>
       </div>
       {% if can_save %}<button type="button" class="scr-btn" data-cd-add-window>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
@@ -193,11 +193,11 @@ what is saved.
       </div>
       <div class="scr-field">
         <label class="scr-label" for="cd-window-from">From<span class="scr-required">*</span></label>
-        <input id="cd-window-from" class="scr-input" data-window-from placeholder="HH:MM" maxlength="5" autocomplete="off" />
+        <input id="cd-window-from" type="time" class="scr-input" data-window-from />
       </div>
       <div class="scr-field">
         <label class="scr-label" for="cd-window-to">To<span class="scr-required">*</span></label>
-        <input id="cd-window-to" class="scr-input" data-window-to placeholder="HH:MM" maxlength="5" autocomplete="off" />
+        <input id="cd-window-to" type="time" class="scr-input" data-window-to />
       </div>
       <div class="scr-field">
         <label class="scr-label" for="cd-window-percent">Discount %<span class="scr-required">*</span></label>
