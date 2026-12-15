@@ -23,7 +23,7 @@ from django.core.paginator import Paginator
 from django.db.models import Count, Exists, Max, OuterRef, Q, Sum
 from django.utils import timezone
 
-from apps.company.models import Branch, State
+from apps.company.models import Branch, Location, State
 from apps.fleet.models import Category, Vehicle, VehicleType
 from apps.rental import order_status
 from apps.rental.counted import counted
@@ -87,12 +87,26 @@ def states(company_ids):
             for s in rows]
 
 
-def branches(company_ids, state_id=None):
+def locations(company_ids, state_id=None):
+    """The locations (areas under a state) the company has active branches in,
+    with how many (owner, 15 Dec 2026)."""
+    rows = (Location.objects.filter(branches__company_id__in=company_ids, branches__is_active=True)
+            .select_related("state").annotate(branch_count=Count("branches", distinct=True)).order_by("name", "pk"))
+    if state_id:
+        rows = rows.filter(state_id=state_id)
+    return [{"location_id": loc.pk, "code": loc.short_code, "name": loc.name, "state_id": loc.state_id,
+             "state": loc.state.name, "branch_count": loc.branch_count} for loc in rows]
+
+
+def branches(company_ids, state_id=None, location_id=None):
     rows = active_branches(company_ids).order_by("name")
     if state_id:
         rows = rows.filter(location__state_id=state_id)
+    if location_id:
+        rows = rows.filter(location_id=location_id)
     return [{"branch_id": b.pk, "code": b.short_code, "name": b.name, "state_id": b.location.state_id,
-             "state": b.location.state.name, "location": b.location.name} for b in rows]
+             "state": b.location.state.name, "location_id": b.location_id, "location": b.location.name}
+            for b in rows]
 
 
 def _live(rows):
@@ -100,17 +114,40 @@ def _live(rows):
     return rows.filter(is_active=True, approval_status=ApprovalStatus.APPROVED)
 
 
-def categories(company_ids):
-    """The company's vehicle categories -- the master."""
-    rows = _live(Category.objects.filter(company_id__in=company_ids)).order_by("category_name", "pk")
-    return [{"category_id": c.pk, "code": c.category_code, "name": c.category_name} for c in rows]
+def _vehicles_at(company_ids, state_id=None, location_id=None, branch_id=None):
+    """The active vehicles now at an active station of that state / location /
+    that station (owner, 15 Dec 2026): a vehicle's station is its current branch,
+    out on rent or not; a vehicle with no station is at none."""
+    rows = _live(Vehicle.objects.filter(company_id__in=company_ids, current_branch__is_active=True))
+    if state_id:
+        rows = rows.filter(current_branch__location__state_id=state_id)
+    if location_id:
+        rows = rows.filter(current_branch__location_id=location_id)
+    if branch_id:
+        rows = rows.filter(current_branch_id=branch_id)
+    return rows
 
 
-def vehicle_types(company_ids, category_id=None):
-    """The company's vehicle types -- the master, not tied to a station."""
+def categories(company_ids, state_id=None, location_id=None, branch_id=None):
+    """The company's vehicle categories -- the master; with `state_id` /
+    `location_id` / `branch_id`, only those with a vehicle there now."""
+    rows = _live(Category.objects.filter(company_id__in=company_ids))
+    if state_id or location_id or branch_id:
+        rows = rows.filter(pk__in=_vehicles_at(company_ids, state_id, location_id, branch_id)
+                           .values("vehicle_type__category_id"))
+    return [{"category_id": c.pk, "code": c.category_code, "name": c.category_name}
+            for c in rows.order_by("category_name", "pk")]
+
+
+def vehicle_types(company_ids, category_id=None, state_id=None, location_id=None, branch_id=None):
+    """The company's vehicle types -- the master, not tied to a station; with
+    `state_id` / `location_id` / `branch_id`, only those with a vehicle there now."""
     rows = _live(VehicleType.objects.filter(company_id__in=company_ids)).select_related("category")
     if category_id:
         rows = rows.filter(category_id=category_id)
+    if state_id or location_id or branch_id:
+        rows = rows.filter(pk__in=_vehicles_at(company_ids, state_id, location_id, branch_id)
+                           .values("vehicle_type_id"))
     return [{"vehicle_type_id": t.pk, "name": t.vehicle_type_name, "category_id": t.category_id,
              "category": t.category.category_name}
             for t in rows.order_by("vehicle_type_name", "pk")]
@@ -271,7 +308,8 @@ def _share_by_branch(company_ids, start, end, zone, category_id, vehicle_type_id
 
 def _station_rows(company_ids, start, end, zone, *, state_id=None, branch_id=None, category_id=None,
                   vehicle_type_id=None):
-    """[(branch, row)] -- each listed station with its figures, narrowed to
+    """[(branch, row)] -- each station with orders or credit notes in the range,
+    with its figures, narrowed to
     one state / one station when given. Without a category / type: the whole
     orders, with credit notes and card and cash payments. With one: that
     category's / type's share -- credit notes, card and cash belong to the
@@ -282,7 +320,11 @@ def _station_rows(company_ids, start, end, zone, *, state_id=None, branch_id=Non
     else:
         figures = _collections_by_branch(company_ids, start, end, zone)
         paid = _payments_by_branch(company_ids, start, end, zone)
-    branches = _listed_branches(company_ids, figures)
+    # Only stations where something happened in the range: an order, or a credit
+    # note (owner, 15 Dec 2026). A station that sold nothing is left out, and a
+    # state left with none with it; a free (complimentary) order still counts.
+    branches = Branch.objects.filter(company_id__in=company_ids, pk__in=list(figures)).select_related(
+        "location__state")
     if state_id:
         branches = branches.filter(location__state_id=state_id)
     if branch_id:

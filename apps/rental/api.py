@@ -36,7 +36,7 @@ from apps.rental.serializers import (
     CustomerBlockedRequest,
     CustomerCreateRequest,
     CustomerLookupRequest,
-    CustomerRenameRequest,
+    CustomerUpdateRequest,
     InvoiceDetailRequest,
     InvoiceRecentRequest,
     ManagerRequestApproveRequest,
@@ -326,31 +326,40 @@ class CustomerCreateView(_OperatorView):
         return envelope("ok", "Customer created.", _customer_json(customer))
 
 
-class CustomerRenameView(_OperatorView):
+class CustomerUpdateView(_OperatorView):
     """POST /api/v1/{app}/customers/update-name -- operator app only."""
 
     @extend_schema(
         tags=["Operator Customers"],
-        summary="Change a customer's name",
+        summary="Change a customer's details",
         description="""
-Changes an existing customer's **first_name / last_name** (owner, 10 Dec 2026).
+Changes an existing customer's details (owner, 10 Dec 2026 for the name, 15 Dec
+2026 for every field). The path keeps its first name, `update-name`.
 `customer_id` is the one `customers/lookup` returned. Any signed-in operator may
 do it; the customer must belong to the station's company.
 
-* Same rules as `customers/create`: `first_name` required (at most 100
-  characters), `last_name` optional (at most 100). Spaces around are trimmed.
+* **Send only what changes.** Any of `first_name`, `last_name`, `gender`,
+  `date_of_birth`, `nationality`, `id_type`, `id_no`, `email`, `address`,
+  `remarks` -- a field left out keeps its value; `""` clears it (`null` clears
+  `date_of_birth`). `first_name`, when sent, may not be empty.
+* Same rules as `customers/create` (lengths, `gender` / `id_type` choices,
+  `date_of_birth` YYYY-MM-DD, a valid `email`). Spaces around are trimmed.
+* **The phone cannot be changed** -- it is how a customer is found.
 * **Only the customer record changes.** Orders and invoices already made keep
   the name they were saved with (on screens, printouts and reprints); new
-  orders and invoices use the new name.
-* Sending the current name again is `ok` with `changed: false`.
+  orders and invoices use the new details.
+* Every real change is logged (who, when, the tablet, each field's old and new
+  value). Sending the current values again is `ok` with `changed: false`.
 * Online only -- not parked.
 
 The reply is the customer, as `customers/lookup` returns it (without the
-invoices), plus `changed`.
+invoices), plus `changed` and `changed_fields` (the fields that changed, in the
+order above).
 """,
-        request=envelope_request("CustomerRenameEnvelope", CustomerRenameRequest),
+        request=envelope_request("CustomerUpdateEnvelope", CustomerUpdateRequest),
         responses=envelope_responses(
-            (200, "ok", "Customer name changed.", {**_CUSTOMER_SAMPLE, "changed": True}),
+            (200, "ok", "Customer updated.",
+             {**_CUSTOMER_SAMPLE, "changed": True, "changed_fields": ["first_name", "id_no"]}),
             (400, "invalid_request", "first_name is required.", {"errors": {"first_name": "is required"}}),
             (404, "unknown_customer", "No customer with that id.", {}),
             *_COMMON,
@@ -361,18 +370,19 @@ invoices), plus `changed`.
         if refused:
             return refused
         _, request_data = request_parts(request)
-        form = CustomerRenameRequest(data=request_data)
+        form = CustomerUpdateRequest(data=request_data)
         form.is_valid(raise_exception=True)
-        values = form.validated_data
+        values = dict(form.validated_data)
+        customer_id = values.pop("customer_id")
         session = request.auth
         try:
-            customer, changed = services.rename_customer(
-                request.user, branch.company, values["customer_id"], values["first_name"],
-                values.get("last_name", ""), device=session.device if session.device_id else None, branch=branch)
+            customer, changed = services.update_customer(
+                request.user, branch.company, customer_id, values,
+                device=session.device if session.device_id else None, branch=branch)
         except services.UnknownCustomer:
             return envelope("unknown_customer", "No customer with that id.", http_status=404)
-        return envelope("ok", "Customer name changed." if changed else "Customer name unchanged.",
-                        {**_customer_json(customer), "changed": changed})
+        return envelope("ok", "Customer updated." if changed else "Customer unchanged.",
+                        {**_customer_json(customer), "changed": bool(changed), "changed_fields": changed})
 
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"

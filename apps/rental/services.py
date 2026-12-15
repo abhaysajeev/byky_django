@@ -89,28 +89,58 @@ def customer_by_phone(company, full_number):
     return customer
 
 
-def rename_customer(user, company, customer_id, first_name, last_name, *, device=None, branch=None):
-    """(customer, changed) -- the operator app's customer rename (owner,
-    10 Dec 2026). Any signed-in operator; the customer must be this company's.
-    Only the customer record changes: orders and invoices keep the name they
-    were saved with. Each real change is logged (CustomerNameChange, shown on
-    no screen); sending the current name again changes and logs nothing."""
-    from apps.rental.models import CustomerNameChange
+# What the operator app may change on an existing customer (owner, 15 Dec 2026):
+# what it may set on a new one, less the phone -- the phone is how a customer is
+# found, so it stays as registered.
+CUSTOMER_EDITABLE = (
+    "first_name", "last_name", "gender", "date_of_birth", "nationality", "id_type", "id_no",
+    "email", "address", "remarks",
+)
 
-    first_name, last_name = first_name.strip(), (last_name or "").strip()
+
+def _as_text(value):
+    if value is None:
+        return ""
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def update_customer(user, company, customer_id, values, *, device=None, branch=None):
+    """(customer, changed_fields) -- the operator app's customer edit (owner,
+    10 Dec 2026 for the name, 15 Dec 2026 for every field but the phone). Any
+    signed-in operator; the customer must be this company's. Only the fields in
+    `values` change; text is trimmed, "" / None clears. Only the customer record
+    changes: orders and invoices keep the name they were saved with. A real
+    change is logged once per update (CustomerChange, old and new of each field,
+    shown on no screen); sending the current values again changes and logs
+    nothing."""
+    from apps.rental.models import CustomerChange
+
+    wanted = {}
+    for field in CUSTOMER_EDITABLE:
+        if field in values:
+            value = values[field]
+            wanted[field] = value.strip() if isinstance(value, str) else value
     with transaction.atomic():
         customer = Customer.objects.select_for_update().filter(company=company, pk=customer_id).first()
         if customer is None:
             raise UnknownCustomer()
-        if (customer.first_name, customer.last_name) == (first_name, last_name):
-            return customer, False
-        CustomerNameChange.objects.create(
-            customer=customer, company=company, device=device, branch=branch, at=timezone.now(),
-            old_first_name=customer.first_name, old_last_name=customer.last_name,
-            new_first_name=first_name, new_last_name=last_name, created_by=user, modified_by=user)
-        customer.first_name, customer.last_name, customer.modified_by = first_name, last_name, user
-        customer.save(update_fields=["first_name", "last_name", "modified_by", "modified_on"])
-    return customer, True
+        changes = {}
+        for field, value in wanted.items():
+            if field == "date_of_birth":
+                current = getattr(customer, field)
+            else:
+                current = getattr(customer, field) or ""
+                value = value or ""
+            if current != value:
+                changes[field] = {"old": _as_text(current), "new": _as_text(value)}
+                setattr(customer, field, value)
+        if not changes:
+            return customer, []
+        CustomerChange.objects.create(customer=customer, company=company, device=device, branch=branch,
+                                      at=timezone.now(), changes=changes, created_by=user, modified_by=user)
+        customer.modified_by = user
+        customer.save(update_fields=[*changes, "modified_by", "modified_on"])
+    return customer, list(changes)
 
 
 def record_payment(order, *, payment_id, kind, mode, amount, paid_at, device=None, user=None,
