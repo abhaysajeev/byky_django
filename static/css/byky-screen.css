@@ -338,6 +338,9 @@ button.scr-tile.is-active { border-color: #cc0000; box-shadow: 0 0 0 3px rgba(20
 .scr-day-row:last-child { border-bottom: none; }
 .scr-day-row.scr-day-all { border-bottom: 1px solid #eeedf5; margin-bottom: 4px; padding-bottom: 10px; font-weight: 600; }
 .scr-day-check { display: flex; align-items: center; gap: 9px; width: 128px; flex: 0 0 auto; font-size: 12.5px; font-weight: 500; color: #4b4770; cursor: pointer; }
+/* Card discount: the windows-only switch sits above the day table, full width. */
+.scr-day-check.scr-cd-windows-only { width: auto; margin-bottom: 10px; }
+.scr-day-table[hidden] { display: none; }
 .scr-day-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #d81f26; cursor: pointer; flex: 0 0 auto; }
 .scr-day-row .scr-drawer-input { height: 38px; }
 .scr-day-row .scr-drawer-input:disabled { background: #f8f7fb; color: #c9c6dd; cursor: not-allowed; }
@@ -1125,7 +1128,7 @@ textarea.scr-drawer-input { height: auto; min-height: 72px; padding: 10px 13px; 
 .scr-fare-modal { width: min(600px, 100%); }
 .scr-fare-modal .scr-modal-body { overflow-y: auto; }
 .scr-fare-dialog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 4px; }
-.scr-fare-modal [data-rule-errors] { margin-bottom: 14px; padding: 10px 12px; border-radius: 10px; background: #fdecec; }
+.scr-fare-modal [data-rule-errors], .scr-fare-modal [data-window-errors] { margin-bottom: 14px; padding: 10px 12px; border-radius: 10px; background: #fdecec; }
 /* weekday picks, Sunday first -- the order the UAE week is read in */
 .scr-fare-days { display: flex; flex-wrap: wrap; gap: 6px; }
 .scr-fare-day { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid #e4e3ee; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: #4b4770; cursor: pointer; background: #fff; }

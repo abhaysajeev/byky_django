@@ -373,6 +373,9 @@ class SettleCardDiscountRequest(serializers.Serializer):
     request_sync_id = serializers.UUIDField(required=False, allow_null=True,
                                             error_messages={"invalid": "must be a UUID"})
     card_discount_id = whole_number_field(required=False, allow_null=True)
+    # An automatic discount's time window, if the % came from one (owner,
+    # 15 Dec 2026). Optional; an id not of this discount is ignored.
+    card_discount_window_id = whole_number_field(required=False, allow_null=True)
     card_number = text_field(max_length=50, required=False, allow_blank=True)
     discount_percentage = _percent_field()
     discount_amount = _money_field()

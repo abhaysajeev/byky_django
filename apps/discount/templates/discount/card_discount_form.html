@@ -27,7 +27,7 @@
 
 {% block content %}
 {% comment %}
-One discount and its days, posted whole to writes.CardDiscountSave by
+One discount, its days and its time windows, posted whole to writes.CardDiscountSave by
 byky-card-discount.js. Card Type only narrows the Card Grade list; the grade is
 what is saved.
 {% endcomment %}
@@ -109,7 +109,8 @@ what is saved.
       <div class="scr-discount-grid">
         <div class="scr-fieldset">
           <div class="scr-fieldset-legend">Days</div>
-          <div class="scr-day-table">
+          <label class="scr-day-check scr-cd-windows-only"><input type="checkbox" data-cd-windows-only /> No day % &mdash; time windows only</label>
+          <div class="scr-day-table" data-cd-day-table>
             <div class="scr-day-row scr-day-all">
               <label class="scr-day-check"><input type="checkbox" data-cd-all /> All Days</label>
               <input type="number" step="0.01" min="0.01" max="100" class="scr-drawer-input" placeholder="Discount %" data-cd-all-percent />
@@ -149,7 +150,65 @@ what is saved.
     </div>
   </div>
 
+  <div class="scr-card">
+    <div class="scr-form-head">
+      <div>
+        <div class="scr-form-title-row">
+          <h2 class="scr-form-title">Time Windows</h2>
+          <span class="scr-package-count" data-cd-windows-count></span>
+        </div>
+        <p class="scr-form-sub">Inside a window its discount % replaces that day's discount %.</p>
+      </div>
+      {% if can_save %}<button type="button" class="scr-btn" data-cd-add-window>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+        Add time window
+      </button>{% endif %}
+    </div>
+    <div class="scr-form-body">
+      <div data-cd-windows></div>
+    </div>
+  </div>
+
   {{ initial|json_script:"cd-initial" }}
+  {{ window_days|json_script:"cd-window-days" }}
+</div>
+
+{% comment %}Time window dialog: days, from, to and its %.{% endcomment %}
+<div class="scr-modal-veil" data-scr-modal-veil="cd-window" hidden></div>
+<div class="scr-modal scr-fare-modal" data-scr-modal="cd-window" role="dialog" aria-modal="true" aria-labelledby="cd-window-title" hidden>
+  <div class="scr-modal-head">
+    <div>
+      <div class="scr-modal-title" id="cd-window-title" data-window-title>Add time window</div>
+    </div>
+    <button type="button" class="scr-drawer-close" data-scr-modal-close aria-label="Close">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>
+    </button>
+  </div>
+  <div class="scr-modal-body">
+    <ul class="scr-msg-list" data-window-errors role="alert" hidden></ul>
+    <div class="scr-grid scr-fare-dialog-grid">
+      <div class="scr-field scr-fare-span" data-window-days-wrap>
+        <span class="scr-label">Days<span class="scr-required">*</span></span>
+        <div class="scr-fare-days" data-window-days></div>
+      </div>
+      <div class="scr-field">
+        <label class="scr-label" for="cd-window-from">From<span class="scr-required">*</span></label>
+        <input id="cd-window-from" type="time" class="scr-input" data-window-from />
+      </div>
+      <div class="scr-field">
+        <label class="scr-label" for="cd-window-to">To<span class="scr-required">*</span></label>
+        <input id="cd-window-to" type="time" class="scr-input" data-window-to />
+      </div>
+      <div class="scr-field">
+        <label class="scr-label" for="cd-window-percent">Discount %<span class="scr-required">*</span></label>
+        <input id="cd-window-percent" type="number" step="0.01" min="0.01" max="100" class="scr-input" data-window-percent placeholder="e.g. 25" />
+      </div>
+    </div>
+  </div>
+  <div class="scr-modal-foot scr-package-modal-foot">
+    <button type="button" class="scr-btn-secondary" data-scr-modal-close>Cancel</button>
+    <button type="button" class="scr-btn-primary" data-window-save>Save time window</button>
+  </div>
 </div>
 
 {% include "byky/partials/confirm_modal.html" %}

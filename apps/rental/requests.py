@@ -421,6 +421,8 @@ def _claim_row(claim, zone):
         decided_at=claim.decided_at, note=claim.remarks,
         details={"card_type": claim.card_type.name, "card_grade": claim.card_grade.name,
                  "card_number": claim.card_number, "discount_percent": str(claim.discount_percent),
+                 "window_from_time": f"{claim.window_from_time:%H:%M}" if claim.window_from_time else None,
+                 "window_to_time": f"{claim.window_to_time:%H:%M}" if claim.window_to_time else None,
                  "bill_amount": _money(claim.bill_amount), "discount_amount": _money(claim.discount_amount),
                  "net_amount": _money(claim.net_amount)},
     )
