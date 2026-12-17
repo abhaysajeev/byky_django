@@ -24,6 +24,7 @@ from django.db.models import Count, Exists, Max, OuterRef, Q, Sum
 from django.utils import timezone
 
 from apps.company.models import Branch, Location, State
+from apps.crew.models import DutyRoster, DutyRosterDayType
 from apps.fleet.models import Category, Vehicle, VehicleType
 from apps.rental import order_status
 from apps.rental.counted import counted
@@ -306,11 +307,21 @@ def _share_by_branch(company_ids, start, end, zone, category_id, vehicle_type_id
     return {row["invoice__branch_id"]: (row["orders"], row["net"] or ZERO) for row in rows}
 
 
+def _rostered_branch_ids(company_ids, start, end):
+    """Stations with someone rostered Working (Cashier or Labour) on a day from
+    `start` to `end` (owner, 17 Dec 2026). Week Off and leave days do not count."""
+    return set(DutyRoster.objects.filter(
+        branch__company_id__in=company_ids, date__gte=start, date__lte=end,
+        day_type=DutyRosterDayType.WORKING, branch__isnull=False,
+    ).values_list("branch_id", flat=True).distinct())
+
+
 def _station_rows(company_ids, start, end, zone, *, state_id=None, branch_id=None, category_id=None,
                   vehicle_type_id=None):
-    """[(branch, row)] -- each station with orders or credit notes in the range,
-    with its figures, narrowed to
-    one state / one station when given. Without a category / type: the whole
+    """[(branch, row)] -- each listed station with its figures, narrowed to
+    one state / one station when given. Listed: every station with duty
+    rostered in the range, and any with orders or credit notes in it (owner,
+    17 Dec 2026); a rostered station that sold nothing gets zeros. Without a category / type: the whole
     orders, with credit notes and card and cash payments. With one: that
     category's / type's share -- credit notes, card and cash belong to the
     whole bill, so they are None."""
@@ -320,10 +331,13 @@ def _station_rows(company_ids, start, end, zone, *, state_id=None, branch_id=Non
     else:
         figures = _collections_by_branch(company_ids, start, end, zone)
         paid = _payments_by_branch(company_ids, start, end, zone)
-    # Only stations where something happened in the range: an order, or a credit
-    # note (owner, 15 Dec 2026). A station that sold nothing is left out, and a
-    # state left with none with it; a free (complimentary) order still counts.
-    branches = Branch.objects.filter(company_id__in=company_ids, pk__in=list(figures)).select_related(
+    # Which stations (owner, 17 Dec 2026): every one with someone rostered
+    # Working on a day in the range -- with 0 when it sold nothing -- and any with
+    # an order or credit note (a free order counts), so the rows always add up to
+    # the total. With a category / type: only stations where that share was
+    # rented. A state is shown when it has a listed station.
+    listed = set(figures) if share else set(figures) | _rostered_branch_ids(company_ids, start, end)
+    branches = Branch.objects.filter(company_id__in=company_ids, pk__in=listed).select_related(
         "location__state")
     if state_id:
         branches = branches.filter(location__state_id=state_id)
