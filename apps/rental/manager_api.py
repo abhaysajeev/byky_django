@@ -38,6 +38,7 @@ from apps.rental.serializers import (
     ManagerClaimRevokeRequest,
     ManagerCreditNoteApproveRequest,
     ManagerCreditNoteRejectRequest,
+    ManagerLocationsRequest,
     ManagerPendingCountsRequest,
     ManagerStatesRequest,
     ManagerVehicleMasterRequest,
@@ -111,7 +112,10 @@ _VEHICLES_SAMPLE = {
 }
 _BRANCHES_SAMPLE = {"branches": [
     {"branch_id": 3, "code": "ADC1", "name": "Abu Dhabi Corniche 1", "state_id": 1, "state": "Abu Dhabi",
-     "location": "Corniche"},
+     "location_id": 7, "location": "Corniche"},
+]}
+_LOCATIONS_SAMPLE = {"locations": [
+    {"location_id": 7, "code": "CRN", "name": "Corniche", "state_id": 1, "state": "Abu Dhabi", "branch_count": 2},
 ]}
 
 
@@ -143,8 +147,9 @@ class BranchesView(_ManagerView):
     @extend_schema(
         tags=["Manager Masters"],
         summary="The company's active stations",
-        description="Every **active** station of your company, by name -- send `state_id` for one state's. "
-                    "`branch_id` is what the reports and `requests/list` take.",
+        description="Every **active** station of your company, by name -- send `state_id` for one state's, "
+                    "`location_id` (`locations`) for one location's. Each row carries its `location_id` "
+                    "(owner, 15 Dec 2026). `branch_id` is what the reports and `requests/list` take.",
         request=envelope_request("ManagerBranchesEnvelope", ManagerBranchesRequest, request_data_required=False),
         responses=envelope_responses(
             (200, "ok", "Branches.", _BRANCHES_SAMPLE),
@@ -157,7 +162,35 @@ class BranchesView(_ManagerView):
         values, companies, _, refused = self.values(request, app)
         if refused:
             return refused
-        return envelope("ok", "Branches.", {"branches": reports.branches(companies, values.get("state_id"))})
+        return envelope("ok", "Branches.", {"branches": reports.branches(companies, values.get("state_id"),
+                                                                         values.get("location_id"))})
+
+
+class LocationsView(_ManagerView):
+    """POST /api/v1/{app}/locations -- manager app only."""
+
+    form_class = ManagerLocationsRequest
+
+    @extend_schema(
+        tags=["Manager Masters"],
+        summary="Locations the company has stations in",
+        description="Every location (the area under a state that stations belong to) with at least one "
+                    "**active** station of your company, by name, with its state and how many stations "
+                    "(owner, 15 Dec 2026). Send `state_id` for one state's. `location_id` is what `branches`, "
+                    "`categories` and `vehicle-types` take. `request_data` may be empty.",
+        request=envelope_request("ManagerLocationsEnvelope", ManagerLocationsRequest, request_data_required=False),
+        responses=envelope_responses(
+            (200, "ok", "Locations.", _LOCATIONS_SAMPLE),
+            (400, "invalid_request", "state_id must be a whole number.",
+             {"errors": {"state_id": "must be a whole number"}}),
+            *_COMMON,
+        ),
+    )
+    def post(self, request, app):
+        values, companies, _, refused = self.values(request, app)
+        if refused:
+            return refused
+        return envelope("ok", "Locations.", {"locations": reports.locations(companies, values.get("state_id"))})
 
 
 class CategoriesView(_ManagerView):
@@ -170,16 +203,23 @@ class CategoriesView(_ManagerView):
         summary="The company's vehicle categories",
         description="Every **active, approved** vehicle category of your company, by name -- the master, "
                     "not tied to a station. `category_id` is what `vehicle-types` and "
-                    "`reports/collections/branches` take. `request_data` may be empty.",
+                    "`reports/collections/branches` take. `request_data` may be empty."
+                    + "\n\n**Where the vehicles are** (owner, 15 Dec 2026), all optional: `state_id` (`states`), "
+                    "`location_id` (`locations`), `branch_id` (`branches`) list only the ones with at least one "
+                    "active vehicle at an active station of that state / location / at that station **now** -- "
+                    "a vehicle's station is its current branch, out on rent or not. Sent together they must all "
+                    "hold (a station outside the location finds nothing). One not yours finds nothing (an empty "
+                    "list). Without them, the whole master.",
         request=envelope_request("ManagerCategoriesEnvelope", ManagerCategoriesRequest,
                                  request_data_required=False),
         responses=envelope_responses((200, "ok", "Categories.", _CATEGORIES_SAMPLE), *_COMMON),
     )
     def post(self, request, app):
-        _, companies, _, refused = self.values(request, app)
+        values, companies, _, refused = self.values(request, app)
         if refused:
             return refused
-        return envelope("ok", "Categories.", {"categories": reports.categories(companies)})
+        return envelope("ok", "Categories.", {"categories": reports.categories(
+            companies, values.get("state_id"), values.get("location_id"), values.get("branch_id"))})
 
 
 class VehicleTypesView(_ManagerView):
@@ -193,7 +233,13 @@ class VehicleTypesView(_ManagerView):
         description="Every **active, approved** vehicle type of your company, by name -- the master, not "
                     "tied to a station. Send `category_id` for one category's. `vehicle_type_id` is what "
                     "`reports/orders` and `vehicles/list` take. An unknown `category_id` answers an empty "
-                    "list. `request_data` may be empty.",
+                    "list. `request_data` may be empty."
+                    + "\n\n**Where the vehicles are** (owner, 15 Dec 2026), all optional: `state_id` (`states`), "
+                    "`location_id` (`locations`), `branch_id` (`branches`) list only the ones with at least one "
+                    "active vehicle at an active station of that state / location / at that station **now** -- "
+                    "a vehicle's station is its current branch, out on rent or not. Sent together they must all "
+                    "hold (a station outside the location finds nothing). One not yours finds nothing (an empty "
+                    "list). Without them, the whole master.",
         request=envelope_request("ManagerVehicleTypesEnvelope", ManagerVehicleTypesRequest,
                                  request_data_required=False),
         responses=envelope_responses(
@@ -208,7 +254,9 @@ class VehicleTypesView(_ManagerView):
         if refused:
             return refused
         return envelope("ok", "Vehicle types.",
-                        {"vehicle_types": reports.vehicle_types(companies, values.get("category_id"))})
+                        {"vehicle_types": reports.vehicle_types(companies, values.get("category_id"),
+                                                               values.get("state_id"), values.get("location_id"),
+                                                               values.get("branch_id"))})
 
 
 class VehicleListView(_ManagerView):
@@ -395,9 +443,11 @@ class CollectionsByBranchView(_ManagerView):
                     "`states[]`, each with `state_id`, `code`, `name`, its `branches` (highest first) and "
                     "its `summary`; states highest first; then the grand `total`. `state_id` comes back "
                     "`null`. A state's `summary` has the same keys as `total`.\n\n"
-                    "Every active station is listed (0 when it sold nothing); a closed station only when it "
-                    "sold in the range; a state only when it has a listed station. A state with no stations "
-                    "of yours answers an empty list.\n\n"
+                    "**Only stations with something in the range** -- at least one settled order (a free, "
+                    "complimentary one included) or credit note (owner, 15 Dec 2026). A station that sold "
+                    "nothing is left out, open or closed; a state only when it has a listed station. With "
+                    "`category_id` / `vehicle_type_id`, a station is listed only when that share has an "
+                    "order. Nothing anywhere answers an empty list and zero totals.\n\n"
                     "**More filters, all optional** -- the shape stays as above, the figures follow them:\n"
                     "- `branch_id` -- one station (`branches`); not yours is `unknown_branch`;\n"
                     "- `category_id` (`categories`) / `vehicle_type_id` (`vehicle-types`) -- that "

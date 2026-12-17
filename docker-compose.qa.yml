@@ -95,6 +95,12 @@ services:
       # signing secret. Empty = any address / signatures not checked.
       ERPNEXT_ALLOWED_IPS: ${ERPNEXT_ALLOWED_IPS:-}
       ERPNEXT_SIGNING_SECRET: ${ERPNEXT_SIGNING_SECRET:-}
+      # RMS -> ERPNext (transfers, service requests; apps/integrations/outbound.py).
+      # Empty = ERPNext not set up here: nothing is sent, transfers wait as queued.
+      ERPNEXT_BASE_URL: ${ERPNEXT_BASE_URL:-}
+      ERPNEXT_API_KEY: ${ERPNEXT_API_KEY:-}
+      ERPNEXT_API_SECRET: ${ERPNEXT_API_SECRET:-}
+      ERPNEXT_TIMEZONE: ${ERPNEXT_TIMEZONE:-Asia/Dubai}
       POSTGRES_DB: ${POSTGRES_DB:-byky_qa}
       POSTGRES_USER: ${POSTGRES_USER:-byky_qa}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a real password in .env}
@@ -152,6 +158,11 @@ services:
       LOG_INGEST_URL: ${LOG_INGEST_URL:-}
       LOG_INGEST_KEY: ${LOG_INGEST_KEY:-}
       LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-}
+      # RMS -> ERPNext: the worker sends (send_outbound); the same values as web.
+      ERPNEXT_BASE_URL: ${ERPNEXT_BASE_URL:-}
+      ERPNEXT_API_KEY: ${ERPNEXT_API_KEY:-}
+      ERPNEXT_API_SECRET: ${ERPNEXT_API_SECRET:-}
+      ERPNEXT_TIMEZONE: ${ERPNEXT_TIMEZONE:-Asia/Dubai}
       POSTGRES_DB: ${POSTGRES_DB:-byky_qa}
       POSTGRES_USER: ${POSTGRES_USER:-byky_qa}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a real password in .env}

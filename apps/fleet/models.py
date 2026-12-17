@@ -415,6 +415,20 @@ class ServiceRequestStatus(models.TextChoices):
 SERVICE_OPEN = (ServiceRequestStatus.PENDING, ServiceRequestStatus.APPROVED)
 
 
+class ServiceErpState(models.TextChoices):
+    """Where a request sent to ERPNext stands there ('' = never sent)."""
+
+    QUEUED = "queued", "Sending to ERPNext"
+    SENT = "sent", "With ERPNext"
+    FAILED = "failed", "Could not reach ERPNext"
+    SERVICED = "serviced", "Serviced in ERPNext"
+    CLOSED = "closed", "Closed in ERPNext"
+
+
+# Sent to ERPNext and not answered yet: Back in service must wait.
+SERVICE_WAITING_ON_ERPNEXT = (ServiceErpState.QUEUED, ServiceErpState.SENT, ServiceErpState.FAILED)
+
+
 class ServiceRequest(TimeStampedModel):
     # The tablet's sync_id: a resent report finds its own row.
     id = models.UUIDField(primary_key=True, editable=False)
@@ -456,6 +470,12 @@ class ServiceRequest(TimeStampedModel):
     completed_by = models.ForeignKey("core.User", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     completed_at = models.DateTimeField(null=True, blank=True)
     completion_note = models.TextField(blank=True)
+    # ERPNext service (owner, 30 Nov 2026): a Needs Warehouse Service request is
+    # sent to ERPNext on approval; Back in service waits for ERPNext's answer.
+    erp_state = models.CharField(max_length=10, choices=ServiceErpState.choices, blank=True, default="")
+    erp_name = models.CharField(max_length=140, blank=True)
+    erp_note = models.CharField(max_length=500, blank=True)
+    erp_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "service_request"
@@ -584,3 +604,119 @@ class AssetCheck(TimeStampedModel):
 
     def __str__(self):
         return f"{self.asset_id} {self.status} on {self.checked_at:%Y-%m-%d %H:%M}"
+
+
+# -- Inventory Transfer (owner, 29-30 Nov 2026; design/10-erpnext-integration.md §15, §20) --
+
+
+class TransferStatus(models.TextChoices):
+    """One branch to one other branch, many vehicles. RMS raises it; ERPNext
+    approves it (its stock transfer); RMS confirms it -- acknowledge only, no
+    refusal -- and only then do the vehicles move. Cancel only while pending."""
+
+    PENDING_ERPNEXT = "pending_erpnext", "Pending ERPNext approval"
+    ERPNEXT_APPROVED = "erpnext_approved", "Approved by ERPNext — awaiting confirmation"
+    CONFIRMED = "confirmed", "Confirmed"
+    REJECTED = "rejected", "Rejected by ERPNext"
+    CANCELLED = "cancelled", "Cancelled"
+
+
+class TransferSendState(models.TextChoices):
+    QUEUED = "queued", "Sending to ERPNext"
+    SENT = "sent", "Sent to ERPNext"
+    FAILED = "failed", "Could not reach ERPNext"
+
+
+class TransferLineStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    APPROVED = "approved", "Approved by ERPNext"
+    REJECTED = "rejected", "Rejected by ERPNext"
+    WAITING_RETURN = "waiting_return", "Moves when returned"
+    MOVED = "moved", "Moved"
+    CANCELLED = "cancelled", "Cancelled"
+
+
+# A vehicle on one of these lines is on an open transfer: it cannot go on a
+# second one, and its branch cannot be changed by hand.
+OPEN_TRANSFER_LINE = (TransferLineStatus.PENDING, TransferLineStatus.APPROVED, TransferLineStatus.WAITING_RETURN)
+
+
+class InventoryTransfer(TimeStampedModel):
+    id = models.BigAutoField(primary_key=True)
+    company = models.ForeignKey("company.Company", on_delete=models.PROTECT, related_name="inventory_transfers")
+    transfer_no = models.CharField(max_length=20, unique=True)        # RMS-VT-00001: ERPNext names its document by it
+    number = models.PositiveIntegerField()
+    from_branch = models.ForeignKey("company.Branch", on_delete=models.PROTECT, related_name="+")
+    to_branch = models.ForeignKey("company.Branch", on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=20, choices=TransferStatus.choices, default=TransferStatus.PENDING_ERPNEXT)
+    send_state = models.CharField(max_length=10, choices=TransferSendState.choices, default=TransferSendState.QUEUED)
+    send_error = models.TextField(blank=True)
+    erp_name = models.CharField(max_length=140, blank=True)
+    remarks = models.TextField(blank=True)
+    requested_by = models.ForeignKey("core.User", on_delete=models.PROTECT, related_name="+")
+    requested_at = models.DateTimeField()
+    erpnext_at = models.DateTimeField(null=True, blank=True)          # ERPNext's approval / rejection
+    erpnext_note = models.CharField(max_length=500, blank=True)
+    confirmed_by = models.ForeignKey("core.User", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey("core.User", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        db_table = "inventory_transfer"
+        ordering = ["-requested_at", "-id"]
+        constraints = [
+            models.CheckConstraint(condition=~models.Q(from_branch=models.F("to_branch")),
+                                   name="transfer_from_is_not_to"),
+            models.CheckConstraint(
+                condition=(models.Q(status="confirmed", confirmed_at__isnull=False)
+                           | ~models.Q(status="confirmed")),
+                name="transfer_confirmed_has_time"),
+            models.CheckConstraint(
+                condition=(models.Q(status="cancelled", cancelled_at__isnull=False) & ~models.Q(cancel_reason=""))
+                | ~models.Q(status="cancelled"),
+                name="transfer_cancel_has_reason"),
+        ]
+        indexes = [models.Index(fields=["company", "status"], name="transfer_company_status")]
+
+    def __str__(self):
+        return self.transfer_no
+
+
+class InventoryTransferLine(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    transfer = models.ForeignKey(InventoryTransfer, on_delete=models.CASCADE, related_name="lines")
+    vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="transfer_lines")
+    status = models.CharField(max_length=20, choices=TransferLineStatus.choices, default=TransferLineStatus.PENDING)
+    moved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "inventory_transfer_line"
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(fields=["transfer", "vehicle"], name="uniq_transfer_vehicle"),
+            # One open transfer per vehicle (owner, 30 Nov 2026).
+            models.UniqueConstraint(fields=["vehicle"], condition=models.Q(status__in=OPEN_TRANSFER_LINE),
+                                    name="uniq_vehicle_open_transfer",
+                                    violation_error_message="This vehicle is already on an open transfer."),
+            models.CheckConstraint(condition=models.Q(status="moved", moved_at__isnull=False) | ~models.Q(status="moved"),
+                                   name="transfer_line_moved_has_time"),
+        ]
+
+    def __str__(self):
+        return f"{self.transfer_id} {self.vehicle_id} {self.status}"
+
+
+class TransferCounter(models.Model):
+    """The last transfer number given -- one series for every company, so a
+    number ERPNext names a document by is never used twice."""
+
+    key = models.CharField(max_length=20, unique=True, default="transfer")
+    last_number = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "transfer_counter"
+
+    def __str__(self):
+        return f"{self.key} {self.last_number}"

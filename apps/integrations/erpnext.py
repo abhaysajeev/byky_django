@@ -21,6 +21,10 @@ SLUGS = {
     "item": "Item",
     "vehicle": "Serial No",
     "asset": "Asset",
+    # Status changes of the requests RMS sends (spec of 26 Nov 2026, section 7);
+    # stored in the inbox like every other message for now.
+    "vehicle-transfer-request": "Vehicle Transfer Request",
+    "service-request": "Service Request",
 }
 DOCTYPES = sorted(set(SLUGS.values()))
 

@@ -24,6 +24,7 @@ bill, return_all, SETTLE = rq.bill, rq.return_all, rq.SETTLE
 
 STATES = "/api/v1/manager/states"
 BRANCHES = "/api/v1/manager/branches"
+LOCATIONS = "/api/v1/manager/locations"
 BY_STATE = "/api/v1/manager/reports/collections/states"
 BY_BRANCH = "/api/v1/manager/reports/collections/branches"
 ORDERS = "/api/v1/manager/reports/orders"
@@ -97,7 +98,7 @@ def test_another_companys_stations_are_not_listed(client, world, manager):
     assert "Elsewhere" not in names and len(names) == 2
 
 
-@pytest.mark.parametrize("url", [STATES, BRANCHES, CATEGORIES, TYPES, VEHICLES, BY_STATE, BY_BRANCH, ORDERS])
+@pytest.mark.parametrize("url", [STATES, BRANCHES, LOCATIONS, CATEGORIES, TYPES, VEHICLES, BY_STATE, BY_BRANCH, ORDERS])
 def test_an_operator_token_is_refused(client, token, url):
     assert call(client, url, {}, token=token).json()["code"] == "wrong_channel"
 
@@ -134,7 +135,7 @@ def test_collections_per_station_of_one_state(client, world, manager, settled, d
     data = get(client, manager, BY_BRANCH, state_id=dubai["state"].pk, **DAY)
 
     assert [(b["name"], b["orders"], b["net_amount"]) for b in data["branches"]] == [
-        ("Creek Park Old", 1, "110.000"), ("Creek Park Gate 1", 0, "0.000")]
+        ("Creek Park Old", 1, "110.000")]                 # Creek Park Gate 1 sold nothing: not listed
     assert data["total"]["net_amount"] == "110.000"
     assert get(client, manager, BY_BRANCH, state_id=world["adc1"].location.state_id, **DAY)["total"] == {
         "orders": 0, "net_amount": "0.000", "credit_notes": "0.000",
@@ -158,16 +159,14 @@ def test_no_state_groups_every_station_under_its_state(client, world, manager, s
     data = get(client, manager, BY_BRANCH, **DAY)
 
     assert (data["state_id"], "branches" in data) == (None, False)
+    # Owner, 15 Dec 2026: only stations that sold -- Corniche 2 and both Dubai
+    # stations sold nothing, so they and the Dubai state are left out.
     assert [(s["name"], [b["name"] for b in s["branches"]]) for s in data["states"]] == [
-        ("Abu Dhabi", ["Abu Dhabi Corniche 1", "Abu Dhabi Corniche 2"]),
-        ("Dubai", ["Creek Park Gate 1"]),        # the closed station sold nothing: not listed
-    ]
-    abu_dhabi, in_dubai = data["states"]
+        ("Abu Dhabi", ["Abu Dhabi Corniche 1"])]
+    [abu_dhabi] = data["states"]
     assert abu_dhabi["summary"] == data["total"] == {
         "orders": 1, "net_amount": "110.000", "credit_notes": "0.000",
         "total_card_payment": "10.000", "total_cash_payment": "100.000"}
-    assert (in_dubai["state_id"], in_dubai["code"], in_dubai["summary"]["net_amount"]) == (
-        dubai["state"].pk, "DXB", "0.000")
     assert shape(data) == shape(reports_sample("_BY_STATE_AND_BRANCH_SAMPLE"))
 
 
@@ -176,8 +175,9 @@ def test_grouped_states_order_by_net_and_add_up_to_the_total(client, world, mana
 
     data = get(client, manager, BY_BRANCH, **DAY)
 
-    assert [s["name"] for s in data["states"]] == ["Dubai", "Abu Dhabi"]
-    assert [b["name"] for b in data["states"][0]["branches"]] == ["Creek Park Old", "Creek Park Gate 1"]
+    # Owner, 15 Dec 2026: only stations that sold -- Abu Dhabi and Creek Park Gate 1 sold nothing now
+    assert [s["name"] for s in data["states"]] == ["Dubai"]
+    assert [b["name"] for b in data["states"][0]["branches"]] == ["Creek Park Old"]
     assert data["total"]["net_amount"] == "110.000"
     assert sum(s["summary"]["orders"] for s in data["states"]) == data["total"]["orders"]
 
@@ -221,7 +221,7 @@ def test_a_vehicle_type_is_its_share_with_nulls_for_the_bill(client, world, mana
     assert (adc1_row(berg)["orders"], adc1_row(berg)["net_amount"]) == (1, "60.000")
     assert monaco["total"] == {"orders": 1, "net_amount": "50.000", **NULL_TOTALS}
     assert monaco["vehicle_type_id"] == world["monaco"].pk
-    assert {b["name"]: b["net_amount"] for b in monaco["branches"]}["Abu Dhabi Corniche 2"] == "0.000"
+    assert [b["name"] for b in monaco["branches"]] == ["Abu Dhabi Corniche 1"]     # Corniche 2 rented none
 
 
 def test_a_category_is_the_share_of_its_types(client, world, manager, split):
@@ -238,11 +238,10 @@ def test_a_category_is_the_share_of_its_types(client, world, manager, split):
 def test_grouped_by_state_with_a_type_uses_the_share(client, world, manager, split, dubai):
     data = get(client, manager, BY_BRANCH, vehicle_type_id=world["berg"].pk, **DAY)
 
-    abu_dhabi, in_dubai = data["states"]
+    [abu_dhabi] = data["states"]                           # Dubai rented no Berg: not listed
     assert abu_dhabi["summary"] == data["total"] == {"orders": 1, "net_amount": "60.000", **NULL_TOTALS}
-    assert in_dubai["summary"] == {"orders": 0, "net_amount": "0.000", **NULL_TOTALS}
-    assert in_dubai["branches"][0] == {"branch_id": dubai["open"].pk, "code": "CPG1", "name": "Creek Park Gate 1",
-                                       "orders": 0, "net_amount": "0.000", **NULLS}
+    assert abu_dhabi["branches"] == [{"branch_id": world["adc1"].pk, "code": "ADC1",
+                                      "name": "Abu Dhabi Corniche 1", "orders": 1, "net_amount": "60.000", **NULLS}]
     assert shape(data) == shape(reports_sample("_BY_SHARE_SAMPLE"))
 
 
@@ -640,3 +639,96 @@ def test_the_operator_token_on_the_manager_path_is_refused_and_its_own_path_is_u
 def test_the_master_is_in_the_api_docs(client, db):
     schema = client.get("/api/schema/").content.decode()
     assert "/api/v1/{app}/vehicles/master" not in schema and "vehicle master" in schema
+
+
+# -- Owner, 15 Dec 2026 ---------------------------------------------------------------
+
+
+def test_a_station_that_sold_nothing_is_not_listed(client, world, manager, settled, dubai):
+    flat = get(client, manager, BY_BRANCH, state_id=world["adc1"].location.state_id, **DAY)
+    empty = get(client, manager, BY_BRANCH, state_id=dubai["state"].pk, **DAY)
+    nowhere = get(client, manager, BY_BRANCH, from_date="2026-11-01", to_date="2026-11-01")
+
+    assert [b["name"] for b in flat["branches"]] == ["Abu Dhabi Corniche 1"]
+    assert (empty["branches"], empty["total"]["net_amount"]) == ([], "0.000")
+    assert (nowhere["states"], nowhere["total"]["orders"]) == ([], 0)
+
+
+def test_a_free_order_or_a_credit_note_keeps_a_station_listed(client, world, manager, settled):
+    Invoice.objects.update(net_amount="0.000")                        # a complimentary bill: still an order
+
+    data = get(client, manager, BY_BRANCH, state_id=world["adc1"].location.state_id, **DAY)
+
+    assert [(b["name"], b["orders"], b["net_amount"]) for b in data["branches"]] == [
+        ("Abu Dhabi Corniche 1", 1, "0.000")]
+
+
+def test_with_a_type_only_stations_that_rented_it_are_listed(client, world, manager, split):
+    karts = VehicleType.objects.create(company=world["company"], category=split["karts"], brand=world["monaco"].brand,
+                                       vehicle_type_name="Kart")
+
+    berg = get(client, manager, BY_BRANCH, vehicle_type_id=world["berg"].pk, **DAY)
+    kart = get(client, manager, BY_BRANCH, vehicle_type_id=karts.pk, **DAY)
+
+    assert [b["name"] for s in berg["states"] for b in s["branches"]] == ["Abu Dhabi Corniche 1"]
+    assert (kart["states"], kart["total"]["orders"]) == ([], 0)
+
+
+def masters(client, manager, url, key, **request_data):
+    return sorted(row["name"] for row in get(client, manager, url, **request_data)[key])
+
+
+def test_categories_and_types_follow_where_the_vehicles_are_now(client, world, manager, shop, split, dubai):
+    """A vehicle's station is its current branch (out on rent or not)."""
+    Category.objects.filter(pk__in=[split["byky"].pk, split["karts"].pk]).update(approval_status=APPROVED)
+    VehicleType.objects.filter(pk__in=[world["monaco"].pk, world["berg"].pk]).update(approval_status=APPROVED)
+    Vehicle.objects.filter(pk=shop["dc02"].pk).update(current_branch=dubai["open"], approval_status=APPROVED)
+    Vehicle.objects.exclude(pk=shop["dc02"].pk).update(approval_status=APPROVED)
+    in_dubai, abu_dhabi = dubai["state"].pk, world["adc1"].location.state_id
+    byky = split["byky"].category_name
+
+    assert masters(client, manager, CATEGORIES, "categories") == sorted([byky, "Karts"])   # no filter: the master
+    assert masters(client, manager, CATEGORIES, "categories", state_id=in_dubai) == [byky]
+    assert masters(client, manager, TYPES, "vehicle_types") == ["Berg", "Monaco"]
+    assert masters(client, manager, TYPES, "vehicle_types", state_id=in_dubai) == ["Berg"]
+    assert masters(client, manager, TYPES, "vehicle_types", branch_id=dubai["open"].pk) == ["Berg"]
+    assert masters(client, manager, TYPES, "vehicle_types", state_id=abu_dhabi) == ["Monaco"]
+    assert masters(client, manager, TYPES, "vehicle_types", state_id=abu_dhabi, branch_id=dubai["open"].pk) == []
+    assert masters(client, manager, TYPES, "vehicle_types", branch_id=dubai["closed"].pk) == []
+    creek, corniche = dubai["open"].location_id, world["adc1"].location_id
+    assert masters(client, manager, TYPES, "vehicle_types", location_id=creek) == ["Berg"]
+    assert masters(client, manager, CATEGORIES, "categories", location_id=corniche) == [byky]
+    assert masters(client, manager, TYPES, "vehicle_types", location_id=corniche, branch_id=dubai["open"].pk) == []
+    assert masters(client, manager, TYPES, "vehicle_types", category_id=split["karts"].pk, state_id=in_dubai) == []
+
+    Vehicle.objects.filter(pk=shop["dc02"].pk).update(is_active=False)          # an inactive vehicle is at none
+    assert masters(client, manager, CATEGORIES, "categories", branch_id=dubai["open"].pk) == []
+
+
+def test_locations_are_those_with_active_stations(client, world, manager, dubai):
+    Branch.objects.create(company=world["other"], location=Location.objects.create(
+        country=world["adc1"].location.country, state=dubai["state"], short_code="THR", name="Theirs"),
+        short_code="OTH9", name="Their Gate", branch_type=BranchType.STATION)
+    creek = dubai["open"].location
+
+    rows = get(client, manager, LOCATIONS)["locations"]
+    in_dubai = get(client, manager, LOCATIONS, state_id=dubai["state"].pk)["locations"]
+
+    at_corniche = Branch.objects.filter(company=world["company"], location=world["adc1"].location,
+                                        is_active=True).count()
+    # Creek's closed station is not counted; the other company's location is not listed
+    assert [(r["name"], r["branch_count"]) for r in rows] == [("Corniche", at_corniche), ("Creek", 1)]
+    assert rows[1] == {"location_id": creek.pk, "code": "CRK", "name": "Creek", "state_id": dubai["state"].pk,
+                       "state": "Dubai", "branch_count": 1}
+    assert [r["location_id"] for r in in_dubai] == [creek.pk]
+    assert shape(rows[0]) == shape(reports_sample("_LOCATIONS_SAMPLE")["locations"][0])
+
+
+def test_branches_carry_their_location_and_filter_by_it(client, world, manager, dubai):
+    creek = dubai["open"].location_id
+
+    rows = get(client, manager, BRANCHES)["branches"]
+    in_creek = get(client, manager, BRANCHES, location_id=creek)["branches"]
+
+    assert {r["name"]: r["location_id"] for r in rows}["Creek Park Gate 1"] == creek
+    assert [r["name"] for r in in_creek] == ["Creek Park Gate 1"]

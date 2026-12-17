@@ -1,7 +1,7 @@
 """The registry re-applied: Reports gains Discount Details, Cancelled Orders and
 Complimentary Orders (client, 14 Dec 2026).
 
-Nothing is granted here, as in 0034: roles are given the new screens on the
+Nothing is granted here, as in 0034 and 0045: roles are given the new screens on the
 Reports Privileges screen or with `manage.py sync_role_pages`.
 """
 
@@ -17,7 +17,7 @@ def apply_registry(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('portal', '0044_dashboard_privileges'),
+        ('portal', '0045_inventory_transfer_page'),
     ]
 
     operations = [
