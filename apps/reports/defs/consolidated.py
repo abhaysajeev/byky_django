@@ -100,6 +100,8 @@ class Consolidated(Report):
         settled = [o for o in orders if o.status == OrderStatus.COMPLETED and hasattr(o, "invoice")]
         paid = common.payments_by_order(o.pk for o in settled)
         credited = common.credit_notes_by_order(o.pk for o in settled)
+        # A vehicle filter shows those vehicles' share of each bill, by fare (owner, 17 Dec 2026).
+        shares = common.fare_shares((o.pk for o in settled), f, ctx.places) if f.any_vehicle else None
 
         groups = defaultdict(lambda: {"orders": [], **dict.fromkeys(_MONEY, ZERO),
                                       **{f"pay_{k}": ZERO for k in common.PAY_KEYS}})
@@ -111,12 +113,23 @@ class Consolidated(Report):
             invoice = getattr(order, "invoice", None)
             if order.status != OrderStatus.COMPLETED or invoice is None:
                 continue
+            credit = credited.get(order.pk) or ZERO
+            if shares is not None:
+                share = shares[order.pk]
+                net, tax = share.of(invoice.net_amount), share.of(invoice.tax_amount)
+                g["bill"] += net - tax
+                g["tax"] += tax
+                g["discount"] += share.of(invoice.discount_amount)
+                g["rounding"] += share.of(invoice.rounding_adjustment)
+                g["net"] += net
+                g["credit"] += share.of(credit)
+                continue
             g["bill"] += invoice.net_amount - invoice.tax_amount
             g["tax"] += invoice.tax_amount
             g["discount"] += invoice.discount_amount
             g["rounding"] += invoice.rounding_adjustment
             g["net"] += invoice.net_amount
-            g["credit"] += credited.get(order.pk) or ZERO
+            g["credit"] += credit
             for k, v in paid[order.pk].items():
                 g[f"pay_{k}"] += v
 
@@ -165,7 +178,7 @@ class Consolidated(Report):
                                                               DiscountSource.CARD_MANAGER)),
                 "complimentary": sum(1 for s in sources if s == DiscountSource.COMPLIMENTARY),
                 **{k: g[k] for k in ("bill", "tax", "discount", "rounding", "net", "credit")},
-                **{f"pay_{k}": g[f"pay_{k}"] for k in common.PAY_KEYS},
+                **(common.pay_na() if shares is not None else {f"pay_{k}": g[f"pay_{k}"] for k in common.PAY_KEYS}),
                 "actual": g["net"] - g["credit"],
             }))
 
