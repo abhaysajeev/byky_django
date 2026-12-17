@@ -1,7 +1,7 @@
 """Discount Card rules. Views only translate HTTP.
 
-save_card_discount() -- the Card Discount page's one post: the discount and
-its day rows, checked together and written in one transaction.
+save_card_discount() -- the Card Discount page's one post: the discount, its
+day rows and its time windows, checked together and written in one transaction.
 decide_claim() -- an approver's Approve / Reject on a pending claim.
 card_usage() -- a customer's redemptions of the discounts usable today (device API).
 request_approval() / cancel_pending_for_order() -- the approval request's life.
@@ -22,6 +22,7 @@ from apps.discount.models import (
     CardDiscount,
     CardDiscountClaim,
     CardDiscountDay,
+    CardDiscountWindow,
     ClaimStatus,
     FareBasis,
     UsageType,
@@ -120,14 +121,18 @@ def _parse(user, data, errors):
     if valid_from and valid_to and valid_to < valid_from:
         error("To Date", "Must be on or after From Date.")
 
+    # "all" -- one % every day; "per_day" -- a % per chosen day; "none" -- no
+    # day %, the time windows only (owner, 15 Dec 2026). Without day_mode the
+    # older all_days flag decides.
+    day_mode = data.get("day_mode") or ("all" if data.get("all_days") else "per_day")
     days = {}
-    if data.get("all_days"):
+    if day_mode == "all":
         percent = _percent(data.get("all_days_percent"))
         if percent is None:
             error("All Days", "Enter a discount between 0.01 and 100.")
         else:
             days = {day: percent for day in WeekDay.values}
-    else:
+    elif day_mode == "per_day":
         for row in data.get("days") or []:
             day = row.get("weekday") if isinstance(row, dict) else None
             if day not in WeekDay.values or day in days:
@@ -137,7 +142,13 @@ def _parse(user, data, errors):
                 error(WeekDay(day).label, "Enter a discount between 0.01 and 100.")
             else:
                 days[day] = percent
-        if not days and not any(e["field"] in WeekDay.labels for e in errors):
+
+    windows = _parse_windows(data.get("windows"), error)
+    if (not days and not windows and not any(e["field"] in WeekDay.labels for e in errors)
+            and not any(e["field"] in ("All Days", "Time windows") for e in errors)):
+        if day_mode == "none":
+            error("Time windows", "Add at least one time window.")
+        else:
             error("Days", "Choose all days or at least one day.")
 
     promotion = _PROMOTION.get(data.get("promotion"))
@@ -162,7 +173,87 @@ def _parse(user, data, errors):
         "fare_basis": promotion[1] if promotion else "",
         "usage_type": usage_type, "usage_limit": usage_limit,
         "is_active": bool(data.get("is_active", True)),
-    }, days
+    }, days, windows
+
+
+def _time(value):
+    """HH:MM, 24-hour."""
+    try:
+        parsed = datetime.datetime.strptime(str(value), "%H:%M").time()
+    except (TypeError, ValueError):
+        return None
+    return parsed
+
+
+def _hhmm(value):
+    return value.strftime("%H:%M")
+
+
+def window_days_label(weekdays):
+    """Mon–Fri, Every day, Mon · Wed · Sat."""
+    days = sorted(set(weekdays))
+    if days == list(WeekDay.values):
+        return "Every day"
+    short = [WeekDay(d).label[:3] for d in days]
+    if len(days) >= 3 and days == list(range(days[0], days[-1] + 1)):
+        return f"{short[0]}–{short[-1]}"
+    return " · ".join(short)
+
+
+def _parse_windows(rows, error):
+    """The posted windows, each {id?, weekdays, from_time, to_time, percent},
+    checked one by one and then for overlaps on a shared weekday."""
+    field = "Time windows"
+    windows = []
+    for number, row in enumerate(rows or [], start=1):
+        if not isinstance(row, dict):
+            error(field, f"Window {number}: not readable.")
+            continue
+        weekdays = row.get("weekdays")
+        if (not isinstance(weekdays, list) or not weekdays
+                or any(not isinstance(d, int) or isinstance(d, bool) or d not in WeekDay.values for d in weekdays)
+                or len(set(weekdays)) != len(weekdays)):
+            error(field, f"Window {number}: choose at least one day.")
+            continue
+        start, end = _time(row.get("from_time")), _time(row.get("to_time"))
+        if start is None or end is None:
+            error(field, f"Window {number}: enter From and To as HH:MM.")
+            continue
+        if end <= start:
+            error(field, f"Window {number}: To must be after From (no window runs past midnight).")
+            continue
+        percent = _percent(row.get("percent"))
+        if percent is None:
+            error(field, f"Window {number}: enter a discount between 0.01 and 100.")
+            continue
+        try:
+            pk = int(row["id"]) if row.get("id") not in (None, "") else None
+        except (TypeError, ValueError):
+            pk = None
+        windows.append({"id": pk, "weekdays": sorted(weekdays), "from_time": start, "to_time": end,
+                        "discount_percent": percent})
+
+    for i, a in enumerate(windows):
+        for b in windows[i + 1:]:
+            shared = sorted(set(a["weekdays"]) & set(b["weekdays"]))
+            if shared and a["from_time"] < b["to_time"] and b["from_time"] < a["to_time"]:
+                error(field, f"{window_days_label(shared)} {_hhmm(a['from_time'])}–{_hhmm(a['to_time'])} "
+                             f"overlaps {_hhmm(b['from_time'])}–{_hhmm(b['to_time'])}.")
+    return windows
+
+
+def _save_windows(discount, windows):
+    """Update posted windows by id, create new ones, delete the rest -- an
+    unchanged window keeps its id (a device may send it back on a claim)."""
+    existing = {w.pk: w for w in discount.windows.all()}
+    kept = []
+    for row in windows:
+        window = existing.get(row["id"]) or CardDiscountWindow(card_discount=discount)
+        for name in ("weekdays", "from_time", "to_time", "discount_percent"):
+            setattr(window, name, row[name])
+        window.save()
+        kept.append(window.pk)
+    discount.windows.exclude(pk__in=kept).delete()
 
 
 def save_card_discount(user, data):
@@ -176,7 +267,7 @@ def save_card_discount(user, data):
             raise NotFound()
 
     errors = []
-    values, days = _parse(user, data, errors)
+    values, days, windows = _parse(user, data, errors)
     if errors:
         raise Invalid(errors)
 
@@ -202,6 +293,7 @@ def save_card_discount(user, data):
                 CardDiscountDay(card_discount=discount, weekday=day, discount_percent=percent)
                 for day, percent in sorted(days.items())
             )
+            _save_windows(discount, windows)
     except IntegrityError:
         # Another save covering the same dates landed first.
         raise Invalid([{"field": "From Date", "message": OVERLAP}]) from None
@@ -360,6 +452,18 @@ def request_approval(session, values):
         return _request_approval(session, values, company, sync_id)
 
 
+def window_fields(discount, window_id):
+    """The claim's window FK and copied times, for the window `window_id` of
+    `discount` -- all None when no id was sent or it is not this discount's
+    (a stale cache never blocks a bill)."""
+    window = (CardDiscountWindow.objects.filter(pk=window_id, card_discount=discount).first()
+              if window_id else None)
+    if window is None:
+        return {"card_discount_window": None, "window_from_time": None, "window_to_time": None}
+    return {"card_discount_window": window, "window_from_time": window.from_time,
+            "window_to_time": window.to_time}
+
+
 def _request_approval(session, values, company, sync_id):
     order = Order.objects.select_for_update().filter(pk=values["order_id"], company=company).first()
     if order is None:
@@ -398,6 +502,7 @@ def _request_approval(session, values, company, sync_id):
         rms_installation_id=session.device.installation_id if session.device_id else "",
         device=session.device,
         status=ClaimStatus.PENDING, requested_at=values["requested_at"],
+        **window_fields(discount, values.get("card_discount_window_id")),
         created_by=session.user, modified_by=session.user,
     )
     try:
@@ -480,9 +585,10 @@ def redeem_for_order(session, order, discount, *, at, bill_amount, net_amount):
             card_number=discount.get("card_number") or "", order=order, branch=session.branch,
             requested_by=session.user,
             rms_installation_id=session.device.installation_id if session.device_id else "",
-        device=session.device,
+            device=session.device,
             status=ClaimStatus.REDEEMED, requested_at=at, redeemed_at=at,
             created_by=session.user, modified_by=session.user, **figures,
+            **window_fields(card, discount.get("card_discount_window_id")),
         )
     cancel_unused_for_order(order, keep=claim, now=at)
     return claim

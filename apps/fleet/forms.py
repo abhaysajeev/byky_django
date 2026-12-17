@@ -151,4 +151,11 @@ class VehicleForm(ScopedModelForm):
         company, vehicle_type = cleaned.get("company"), cleaned.get("vehicle_type")
         if company is not None and vehicle_type is not None and vehicle_type.company_id != company.pk:
             self.add_error("vehicle_type", "This vehicle type belongs to another company.")
+        # A vehicle on an open Inventory Transfer moves only by that transfer (owner, 30 Nov 2026).
+        if self.instance.pk and "current_branch" in self.changed_data:
+            from apps.fleet.transfers import open_transfer_of
+
+            on = open_transfer_of(self.instance.pk)
+            if on:
+                self.add_error("current_branch", f"On transfer {on}: it moves when the transfer is confirmed.")
         return cleaned

@@ -90,6 +90,28 @@ class CustomerCreateRequest(PhoneFields):
     remarks = _optional_text()
 
 
+class CustomerUpdateRequest(serializers.Serializer):
+    """A customer's details from the operator app (owner, 15 Dec 2026): the
+    customer_id from customers/lookup, then any of customers/create's fields
+    except the phone -- only the fields sent change, "" (or null for the date)
+    clears one. Same rules as customers/create; first_name, when sent, may not
+    be empty."""
+
+    customer_id = serializers.IntegerField(min_value=1, error_messages={
+        **REQUIRED, "invalid": "must be a whole number", "min_value": "must be 1 or more"})
+    first_name = text_field(max_length=100, required=False)
+    last_name = _optional_text(100)
+    gender = _choice(Gender.choices, ", ".join(Gender.values))
+    date_of_birth = date_field(required=False, allow_null=True)
+    nationality = _optional_text(100)
+    id_type = _choice(IdType.choices, ", ".join(IdType.values))
+    id_no = _optional_text(100)
+    email = serializers.EmailField(required=False, allow_blank=True,
+                                   error_messages={"invalid": "must be a valid email"})
+    address = _optional_text()
+    remarks = _optional_text()
+
+
 def _money_field(min_value=Decimal(0), **kwargs):
     """An AED amount, to the 3rd decimal (7 Oct 2026)."""
     return serializers.DecimalField(
@@ -363,6 +385,9 @@ class SettleCardDiscountRequest(serializers.Serializer):
     request_sync_id = serializers.UUIDField(required=False, allow_null=True,
                                             error_messages={"invalid": "must be a UUID"})
     card_discount_id = whole_number_field(required=False, allow_null=True)
+    # An automatic discount's time window, if the % came from one (owner,
+    # 15 Dec 2026). Optional; an id not of this discount is ignored.
+    card_discount_window_id = whole_number_field(required=False, allow_null=True)
     card_number = text_field(max_length=50, required=False, allow_blank=True)
     discount_percentage = _percent_field()
     discount_amount = _money_field()
@@ -678,16 +703,29 @@ class ManagerStatesRequest(serializers.Serializer):
     """No fields -- the states of the signed-in manager's company."""
 
 
-class ManagerBranchesRequest(serializers.Serializer):
+class ManagerLocationsRequest(serializers.Serializer):
     state_id = whole_number_field(min_value=1, required=False, allow_null=True)
 
 
+class ManagerBranchesRequest(serializers.Serializer):
+    state_id = whole_number_field(min_value=1, required=False, allow_null=True)
+    location_id = whole_number_field(min_value=1, required=False, allow_null=True)
+
+
 class ManagerCategoriesRequest(serializers.Serializer):
-    """No fields -- the categories of the signed-in manager's company."""
+    """The categories of the signed-in manager's company; `state_id` /
+    `location_id` / `branch_id` keep those with a vehicle there now (owner, 15 Dec 2026)."""
+
+    state_id = whole_number_field(min_value=1, required=False, allow_null=True)
+    location_id = whole_number_field(min_value=1, required=False, allow_null=True)
+    branch_id = whole_number_field(min_value=1, required=False, allow_null=True)
 
 
 class ManagerVehicleTypesRequest(serializers.Serializer):
     category_id = whole_number_field(min_value=1, required=False, allow_null=True)
+    state_id = whole_number_field(min_value=1, required=False, allow_null=True)
+    location_id = whole_number_field(min_value=1, required=False, allow_null=True)
+    branch_id = whole_number_field(min_value=1, required=False, allow_null=True)
 
 
 class ManagerVehiclesRequest(serializers.Serializer):

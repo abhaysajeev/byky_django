@@ -367,7 +367,9 @@ def test_any_tablet_at_the_station_reads_an_order_by_id_or_number(client, world,
 
     assert by_id["code"] == by_number["code"] == "ok"
     assert by_id["data"] == by_number["data"]
-    # The same order -- only the counter is the asking tablet's own.
+    # The same order -- only the counter is the asking tablet's own, and
+    # has_device_requests is orders/detail's own (4 Dec 2026).
+    assert by_id["data"].pop("has_device_requests") is False
     assert {**by_id["data"], "next_order_number": None} == {**booked, "next_order_number": None}
     assert by_id["data"]["next_order_number"] == 1
 

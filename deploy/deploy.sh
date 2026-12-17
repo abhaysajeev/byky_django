@@ -114,12 +114,30 @@ if ! "${COMPOSE[@]}" exec -T proxy cat /etc/nginx/conf.d/default.conf 2>/dev/nul
     "${COMPOSE[@]}" up -d --no-deps --force-recreate proxy
 fi
 
+# One-off, owner 7 Dec 2026: the package screen was reworked, so qa and dev
+# drop the packages testers made -- and every order that used one, with its
+# invoices, payments, events and the rest (manage.py clear_packages). Once per
+# copy: the marker stops a later deploy wiping packages made since. Never on
+# live (the command refuses there too). The backup above is the way back.
+clear_packages_once() {
+    case "$PROJECT" in
+        byky_f_qa|byky_f_dev) ;;
+        *) return 0 ;;
+    esac
+    local marker="$BACKUPS/.packages-cleared-2026-12-07-$PROJECT"
+    [ -f "$marker" ] && return 0
+    log "Clearing packages and the orders that used them (one-off, 7 Dec 2026)"
+    "${COMPOSE[@]}" exec -T web python manage.py clear_packages
+    touch "$marker"
+}
+
 # 3. Wait for the app to answer -- through nginx (the `proxy` service owns
 #    APP_PORT), so this proves the whole path a browser takes.
 log "Waiting for $HEALTH_URL"
 for _ in $(seq 1 45); do
     if curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then
         log "Deployed $SHORT -- healthy"
+        clear_packages_once
         "${COMPOSE[@]}" ps
         # Old image layers would slowly fill the disk.
         docker image prune -f >/dev/null

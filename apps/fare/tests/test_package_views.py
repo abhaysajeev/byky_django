@@ -27,14 +27,14 @@ def revoke(client, *actions, page="fare.package"):
 
 def package_data(world, **changes):
     values = {
-        "package_code": "PROMO1", "package_name": "Promo", "level": "company", "branch": "", "location": "",
+        "package_code": "PROMO1", "package_name": "Promo", "level": "company", "branches": [], "location": "",
         "valid_from": "2026-01-01", "valid_to": "2026-12-31", "is_active": True,
         "promotion_for": "quantity",
         "lower_value": "1", "upper_value": "5", "promotion_type": "amount",
-        "time_slab_applicable": False, "free_item_selectable": False, "free_item_selectable_note": "",
-        "free_or_package_price": "free",
+        "all_items_mandatory": False, "time_slab_applicable": False,
+        "free_item_selectable": False, "free_items_selectable_count": None,
         "items": [{"key": "n1", "vehicle_type": world["monaco"].pk, "package_minutes": 30, "value": "10.00"}],
-        "free_items": [], "time_slabs": [],
+        "selectable_items": [], "time_slabs": [],
     }
     values.update(changes)
     return values

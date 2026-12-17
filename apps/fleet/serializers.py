@@ -181,11 +181,20 @@ class AssetCheckCreateRequest(serializers.Serializer):
 
 
 class AssetCheckListRequest(_DatesMixin):
+    # This business day up to a time (owner, 4 Dec 2026): from the day start in
+    # Configurations (04:00) of the business day it falls in. Not with the dates.
+    to_datetime = datetime_field(required=False, allow_null=True)
     status = serializers.ChoiceField(choices=AssetCheckStatus.values, required=False, allow_blank=True,
                                      error_messages={"invalid_choice": "must be active or needs_inspection"})
     mine = serializers.BooleanField(required=False, default=False,
                                     error_messages={"invalid": "must be true or false"})
     page = whole_number_field(min_value=1, required=False, default=1)
+
+    def validate(self, values):
+        values = super().validate(values)
+        if values.get("to_datetime") and (values.get("from_date") or values.get("to_date")):
+            raise serializers.ValidationError({"to_datetime": "cannot be combined with from_date or to_date"})
+        return values
 
 
 class ManagerAssetCheckListRequest(_DatesMixin):
@@ -202,3 +211,15 @@ class ManagerAssetCheckListRequest(_DatesMixin):
 
 class AssetCheckDetailRequest(serializers.Serializer):
     asset_check_id = serializers.UUIDField(error_messages={**REQUIRED, "invalid": "must be a UUID"})
+
+
+class AssetCheckListDocsRequest(ManagerAssetCheckListRequest):
+    """Swagger only: every field either app may send to asset-checks/list. The
+    operator app validates with AssetCheckListRequest, the manager app with
+    ManagerAssetCheckListRequest."""
+
+    mine = serializers.BooleanField(required=False, default=False,
+                                    help_text="Operator app: only this tablet's checks.")
+    to_datetime = datetime_field(required=False, allow_null=True, help_text=(
+        "Operator app (4 Dec 2026): YYYY-MM-DD HH:MM:SS, company time. This business day's checks "
+        "(from the report day start, 04:00) up to and including this time. Not with from_date / to_date."))

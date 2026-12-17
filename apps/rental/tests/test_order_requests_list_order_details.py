@@ -28,6 +28,8 @@ def test_every_kind_carries_the_whole_order_right_after_order_no(client, token, 
 
     assert {r["kind"] for r in rows} == {"card_discount", "credit_note", "reprint"}
     whole = detail(client, token, str(settled.pk))
+    # has_device_requests is on orders/detail only (4 Dec 2026)
+    assert whole.pop("has_device_requests") is True
     for row in rows:
         keys = list(row)
         assert keys[keys.index("order_no") + 1] == "order_details", row["kind"]

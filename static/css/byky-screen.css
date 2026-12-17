@@ -338,6 +338,9 @@ button.scr-tile.is-active { border-color: #cc0000; box-shadow: 0 0 0 3px rgba(20
 .scr-day-row:last-child { border-bottom: none; }
 .scr-day-row.scr-day-all { border-bottom: 1px solid #eeedf5; margin-bottom: 4px; padding-bottom: 10px; font-weight: 600; }
 .scr-day-check { display: flex; align-items: center; gap: 9px; width: 128px; flex: 0 0 auto; font-size: 12.5px; font-weight: 500; color: #4b4770; cursor: pointer; }
+/* Card discount: the windows-only switch sits above the day table, full width. */
+.scr-day-check.scr-cd-windows-only { width: auto; margin-bottom: 10px; }
+.scr-day-table[hidden] { display: none; }
 .scr-day-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #d81f26; cursor: pointer; flex: 0 0 auto; }
 .scr-day-row .scr-drawer-input { height: 38px; }
 .scr-day-row .scr-drawer-input:disabled { background: #f8f7fb; color: #c9c6dd; cursor: not-allowed; }
@@ -443,6 +446,16 @@ button.scr-tile.is-active { border-color: #cc0000; box-shadow: 0 0 0 3px rgba(20
    calendar visibly, no console error) -- if editing this file, confirm it's
    still present afterward. */
 .flatpickr-calendar { z-index: 1095 !important; }
+
+/* Every date picker is `static` (byky-datepicker.js, QA 7 Dec 2026): the
+   calendar sits under its own field instead of floating over the page. The
+   wrapper flatpickr puts around the field must keep the field's full width,
+   or a field with a calendar icon (.byky-select-wrap) and grid cells shrink. */
+.flatpickr-wrapper { display: block; width: 100%; }
+.flatpickr-calendar.static { top: calc(100% + 4px); left: 0; }
+/* A dialog body scrolls, which would clip a calendar under its last field
+   (the time slab date). While one is open it overflows, over the footer. */
+.scr-modal-body:has(.flatpickr-calendar.open) { overflow: visible; }
 
 /* ── drawer ───────────────────────────────────────────────────────── */
 .scr-veil { position: fixed; inset: 0; background: rgba(26, 22, 64, 0.34); backdrop-filter: blur(2px); z-index: 1085; animation: cdVeilIn 0.2s ease-out; }
@@ -1025,6 +1038,40 @@ textarea.scr-drawer-input { height: auto; min-height: 72px; padding: 10px 13px; 
 .scr-is-reserved { visibility: hidden; }
 .scr-package-band { font-size: 12.5px; color: #4b4770; line-height: 1.4; }
 .scr-package-band b { color: #1a1640; }
+/* Package add/edit page only (fare/package_form.html, byky-package.js). */
+.scr-package-count { font-size: 11px; font-weight: 600; color: #6b6790; background: #f4f3f9; border-radius: 99px; padding: 2px 8px; font-variant-numeric: tabular-nums; }
+.scr-package-count:empty { display: none; }
+.scr-package-count-row { margin-bottom: 16px; }
+.scr-package-option { margin-top: 14px; padding: 12px 14px; border: 1px solid #eeedf5; border-radius: 12px; background: #fbfaff; }
+.scr-package-option[hidden] { display: none; }
+.scr-package-option .scr-toggle-row { align-items: flex-start; }
+.scr-package-option .scr-toggle { margin-top: 1px; }
+.scr-package-option-label { display: block; font-size: 12.5px; font-weight: 600; color: #1a1640; }
+.scr-package-option-help { display: block; font-size: 11.5px; color: #6b6790; margin-top: 2px; line-height: 1.45; }
+.scr-package-free-check { padding: 2px 0; flex-wrap: wrap; row-gap: 2px; }
+.scr-package-dialog-help { margin-top: -8px; }
+/* The fare list drops below the dialog body instead of being clipped by it. */
+.scr-modal.scr-package-item-modal .scr-modal-body { overflow: visible; }
+.scr-package-item-modal .scr-combo-list { max-height: 260px; overflow-y: auto; z-index: 5; }
+.scr-package-item-modal .scr-combo-item-main { white-space: nowrap; }
+.scr-package-modal-foot { justify-content: flex-end; }
+.scr-package .scr-fare-table th, .scr-package .scr-fare-table td { white-space: nowrap; }
+.scr-package .scr-fare-table td { vertical-align: middle; }
+.scr-package-free-col { width: 1%; text-align: center !important; }
+.scr-package-muted { color: #a9a6c4; }
+/* The normal fare under a row's minutes (owner, 7 Dec 2026): grey, its own
+   line, wrapping inside the cell so the column widths never change. */
+.scr-package-normal { font-size: 11.5px; color: #9490bb; margin-top: 3px; line-height: 1.4; font-variant-numeric: tabular-nums; white-space: normal; }
+.scr-badge-free { background: #e9f8f0; color: #14764a; padding: 3px 8px; }
+.scr-package-time { font-variant-numeric: tabular-nums; }
+.scr-package tr.is-error td { background: #fdf6f6; }
+.scr-package-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.scr-package .scr-table-scroll { position: relative; }
+.scr-package .byky-multi.is-readonly .byky-multi-control { pointer-events: none; background: #f8f7fb; }
+.scr-package .byky-multi.is-readonly .byky-pill-x { display: none; }
+.scr-package-reveal { animation: scr-package-reveal 0.16s ease-out; }
+@keyframes scr-package-reveal { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .scr-package-reveal { animation: none; } }
 .scr-fare-spacer { min-height: 0; }
 .scr-fare-price-grid { margin-top: 16px; }
 [data-fare] .scr-input:disabled, [data-package] .scr-input:disabled { background: #f8f7fb; color: #8b87b0; cursor: not-allowed; opacity: 1; }
@@ -1081,7 +1128,7 @@ textarea.scr-drawer-input { height: auto; min-height: 72px; padding: 10px 13px; 
 .scr-fare-modal { width: min(600px, 100%); }
 .scr-fare-modal .scr-modal-body { overflow-y: auto; }
 .scr-fare-dialog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 4px; }
-.scr-fare-modal [data-rule-errors] { margin-bottom: 14px; padding: 10px 12px; border-radius: 10px; background: #fdecec; }
+.scr-fare-modal [data-rule-errors], .scr-fare-modal [data-window-errors] { margin-bottom: 14px; padding: 10px 12px; border-radius: 10px; background: #fdecec; }
 /* weekday picks, Sunday first -- the order the UAE week is read in */
 .scr-fare-days { display: flex; flex-wrap: wrap; gap: 6px; }
 .scr-fare-day { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; border: 1px solid #e4e3ee; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: #4b4770; cursor: pointer; background: #fff; }
@@ -1148,7 +1195,7 @@ textarea.scr-mon-json { display: block; width: 100%; min-height: 420px; resize: 
 .scr-mon-original { margin-top: 10px; }
 .scr-mon-original summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #6b6790; margin-bottom: 8px; }
 @media (max-width: 1100px) {
-  .scr-mon-grid, .scr-mon-grid-wide { grid-template-columns: 1fr; }
+  .scr-mon-grid, .scr-mon-grid-wide { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
   .scr-mon-toolbar .scr-search { max-width: none; flex-basis: 100%; }
@@ -2087,6 +2134,62 @@ a.scr-x-name:hover { text-decoration: underline; text-underline-offset: 3px; }
 .scr-sus-card-edit { height: 30px; padding: 0 12px; font-size: 12px; }
 @media (max-width: 1199px) { .scr-sus-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 767px) { .scr-sus-grid { grid-template-columns: minmax(0, 1fr); padding: 14px; gap: 12px; } .scr-sus-view-btn span { display: none; } }
+
+/* -- ERPNext Inbox (apps/integrations; owner, 30 Nov 2026) ------------------------------ */
+.scr-erp-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 22px 0; }
+.scr a.scr-erp-chip, .scr-erp-chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid #eeedf5; background: #fff; font-size: 12px; font-weight: 600; color: #4b4770; text-decoration: none; }
+.scr-erp-chip span { font-weight: 500; color: #9490bb; }
+.scr a.scr-erp-chip:hover { border-color: #d3d0e6; color: #1a1640; }
+.scr a.scr-erp-chip.is-on { background: #fbfaff; border-color: #e4e2f0; color: #1a1640; }
+.scr-erp-chip.is-on span { background: #fdeced; color: #c2141a; padding: 1px 7px; border-radius: 99px; font-weight: 600; }
+.scr a.scr-erp-title, .scr-erp-title { font-weight: 600; color: #1a1640; text-decoration: none; }
+.scr-erp-title:hover { text-decoration: underline; }
+.scr-erp-earlier { display: inline-block; margin-left: 8px; font-size: 11px; color: #9490bb; }
+.scr-erp-detail { display: inline-block; margin-right: 10px; }
+.scr-erp-detail + .scr-erp-detail::before { content: "·"; margin-right: 10px; color: #c9c6dd; }
+.scr-erp-why { margin-top: 4px; font-size: 11px; color: #9490bb; max-width: 280px; line-height: 1.4; }
+.scr-erp-bulk { margin-left: 12px; }
+.scr-erp-bulk:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+.scr-erp-meta { margin-left: 8px; font-size: 12px; color: #9490bb; }
+.scr-sub .scr-badge + .scr-badge { margin-left: 6px; }
+.scr-erp-col { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.scr-erp-note { margin-bottom: 20px; padding: 12px 16px; border-radius: 12px; background: #f6f5fc; color: #4b4770;
+  font-size: 13px; line-height: 1.5; }
+.scr-erp-note a { color: #1a1640; font-weight: 600; }
+.scr-erp-note-ok { background: #edf8f1; color: #1d6b3b; }
+.scr-erp-note-bad { background: #fdeeee; color: #a3161b; }
+.scr-erp-problems .scr-form-title { color: #a3161b; }
+.scr-erp-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px;
+  color: #4b4770; line-height: 1.5; }
+.scr-erp-diff { width: 100%; }
+.scr-erp-diff td { vertical-align: top; }
+.scr-erp-old { color: #9490bb; }
+.scr-erp-new { color: #1a1640; font-weight: 600; }
+.scr-erp-empty { margin: 0; font-size: 13px; color: #9490bb; }
+.scr-erp-subhead { margin: 22px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: #9490bb; }
+.scr-erp-fills .scr-field + .scr-field { margin-top: 16px; }
+.scr-erp-kept p { margin: 0; font-size: 12.5px; color: #6b6790; line-height: 1.6; }
+.scr-erp-state { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  font-weight: 600; }
+.scr-erp-state a { color: inherit; }
+.scr-erp-state-linked { background: #edf8f1; color: #1d6b3b; }
+.scr-erp-state-pending { background: #fff6e5; color: #8a5a00; }
+.scr-erp-state-missing { background: #fdeeee; color: #a3161b; }
+.scr-erp-hint { display: inline-block; margin-left: 8px; font-size: 11.5px; color: #9490bb; }
+.scr-erp-history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.scr-erp-history li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; }
+.scr-erp-history li a { color: #4b4770; font-weight: 600; text-decoration: none; min-width: 118px; }
+.scr-erp-history li.is-current a { color: #d81f26; }
+.scr-erp-technical { padding: 18px 22px; }
+.scr-erp-technical > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: #1a1640; }
+.scr-erp-technical[open] > summary { margin-bottom: 12px; }
+@media (max-width: 640px) {
+  .scr-erp-chips { padding: 12px 16px 0; }
+  .scr-erp-bulk { margin-left: 0; width: 100%; justify-content: center; }
+  .scr-erp-why { max-width: none; }
+}
 
 /* -- Status Tracking: clickable counts (client, 4 Dec 2026) ---------------------------------
    Each count above 0 opens the station dialog with only those vehicles. At rest it reads as

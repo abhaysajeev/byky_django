@@ -79,7 +79,7 @@ def test_every_type_grade_and_discount_comes_as_it_is(client, world, token):
     assert gold_discounts[0] | {"days": None} == {
         "card_discount_id": current.pk, "valid_from": "2026-09-01", "valid_to": "2026-12-31",
         "is_active": True, "requires_approval": True, "fare_basis": "base",
-        "usage_type": "per_week", "usage_limit": 2, "days": None,
+        "usage_type": "per_week", "usage_limit": 2, "days": None, "time_windows": [],
     }
     assert gold_discounts[0]["days"][0] == {"weekday": 0, "day": "Monday", "discount_percent": "15.00"}
     assert len(gold_discounts[0]["days"]) == 7
@@ -424,6 +424,7 @@ def test_a_pending_request(client, world, token, requested):
         "sync_id": data["sync_id"], "order_id": data["order_id"], "status": "pending",
         "card_discount_id": requested["current"].pk, "card_type_name": "Corporate", "card_grade_name": "Gold",
         "bill_amount": "120.000", "discount_percent": "15.00", "discount_amount": "18.000", "net_amount": "102.000",
+        "card_discount_window_id": None, "window_from_time": None, "window_to_time": None,
         "requested_at": "2026-09-30 17:05:00", "decided_at": None, "remarks": "", "request_remarks": "",
         "revoked_at": None, "revoke_note": "",
     }]}

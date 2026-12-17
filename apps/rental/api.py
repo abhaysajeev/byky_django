@@ -36,6 +36,7 @@ from apps.rental.serializers import (
     CustomerBlockedRequest,
     CustomerCreateRequest,
     CustomerLookupRequest,
+    CustomerUpdateRequest,
     InvoiceDetailRequest,
     InvoiceRecentRequest,
     ManagerRequestApproveRequest,
@@ -323,6 +324,65 @@ class CustomerCreateView(_OperatorView):
         if not created:
             return envelope("duplicate", "Already created.", _customer_json(customer))
         return envelope("ok", "Customer created.", _customer_json(customer))
+
+
+class CustomerUpdateView(_OperatorView):
+    """POST /api/v1/{app}/customers/update-name -- operator app only."""
+
+    @extend_schema(
+        tags=["Operator Customers"],
+        summary="Change a customer's details",
+        description="""
+Changes an existing customer's details (owner, 10 Dec 2026 for the name, 15 Dec
+2026 for every field). The path keeps its first name, `update-name`.
+`customer_id` is the one `customers/lookup` returned. Any signed-in operator may
+do it; the customer must belong to the station's company.
+
+* **Send only what changes.** Any of `first_name`, `last_name`, `gender`,
+  `date_of_birth`, `nationality`, `id_type`, `id_no`, `email`, `address`,
+  `remarks` -- a field left out keeps its value; `""` clears it (`null` clears
+  `date_of_birth`). `first_name`, when sent, may not be empty.
+* Same rules as `customers/create` (lengths, `gender` / `id_type` choices,
+  `date_of_birth` YYYY-MM-DD, a valid `email`). Spaces around are trimmed.
+* **The phone cannot be changed** -- it is how a customer is found.
+* **Only the customer record changes.** Orders and invoices already made keep
+  the name they were saved with (on screens, printouts and reprints); new
+  orders and invoices use the new details.
+* Every real change is logged (who, when, the tablet, each field's old and new
+  value). Sending the current values again is `ok` with `changed: false`.
+* Online only -- not parked.
+
+The reply is the customer, as `customers/lookup` returns it (without the
+invoices), plus `changed` and `changed_fields` (the fields that changed, in the
+order above).
+""",
+        request=envelope_request("CustomerUpdateEnvelope", CustomerUpdateRequest),
+        responses=envelope_responses(
+            (200, "ok", "Customer updated.",
+             {**_CUSTOMER_SAMPLE, "changed": True, "changed_fields": ["first_name", "id_no"]}),
+            (400, "invalid_request", "first_name is required.", {"errors": {"first_name": "is required"}}),
+            (404, "unknown_customer", "No customer with that id.", {}),
+            *_COMMON,
+        ),
+    )
+    def post(self, request, app):
+        branch, refused = self.station(request, app)
+        if refused:
+            return refused
+        _, request_data = request_parts(request)
+        form = CustomerUpdateRequest(data=request_data)
+        form.is_valid(raise_exception=True)
+        values = dict(form.validated_data)
+        customer_id = values.pop("customer_id")
+        session = request.auth
+        try:
+            customer, changed = services.update_customer(
+                request.user, branch.company, customer_id, values,
+                device=session.device if session.device_id else None, branch=branch)
+        except services.UnknownCustomer:
+            return envelope("unknown_customer", "No customer with that id.", http_status=404)
+        return envelope("ok", "Customer updated." if changed else "Customer unchanged.",
+                        {**_customer_json(customer), "changed": bool(changed), "changed_fields": changed})
 
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -858,7 +918,44 @@ up by `sync_id` **or** `order_no`, not both. A station-sync push
 Any tablet at the order's station can read it, so a rental is never stuck on
 a dead tablet. An order at another station is `unknown_order`, the same as
 one that does not exist.
+
+**`has_device_requests`** (this call only, 4 Dec 2026): `true` when **another**
+tablet -- not the one calling -- sent this order a request that still counts: an
+order request (discount, complimentary, invoice or receipt reprint, cancel), a
+credit-note request or a card-discount request, pending, approved (also later
+revoked, used or redeemed), or a mix of approved and rejected. The calling
+tablet's own requests never count (owner, 7 Dec 2026). `false` when no other
+tablet sent one, or every one was rejected, withdrawn, closed at settle or
+cancelled. A request with no tablet recorded counts as another tablet's.
 """
+
+
+# Request states that no longer count for has_device_requests (owner, 4 Dec 2026):
+# turned down, taken back by the operator, or closed unanswered at settle.
+_DEAD_ORDER_REQUEST = ("rejected", "withdrawn", "closed")
+_DEAD_CREDIT_NOTE = ("rejected", "cancelled")
+_DEAD_CARD_CLAIM = ("rejected", "cancelled")
+
+
+def has_device_requests(order, caller=None):
+    """True when another tablet sent this order a request that still counts: an
+    order request (discount, complimentary, reprints, cancel), a credit-note
+    request or a card-discount request -- pending or decided, anything but
+    rejected / withdrawn / closed / cancelled (owner, 4 Dec 2026). Approved,
+    revoked, used and redeemed count: something did happen on the order.
+
+    `caller` is the tablet asking: its own requests never count (owner, 7 Dec
+    2026). A request with no tablet recorded counts as another tablet's --
+    nothing proves the caller sent it (exclude(device=...) keeps NULLs)."""
+    from apps.rental.models import CreditNoteSource
+
+    def others(qs):
+        return qs.exclude(device=caller) if caller is not None else qs
+
+    return (others(order.requests.exclude(status__in=_DEAD_ORDER_REQUEST)).exists()
+            or others(order.credit_notes.filter(source=CreditNoteSource.DEVICE)
+                      .exclude(status__in=_DEAD_CREDIT_NOTE)).exists()
+            or others(order.card_claims.exclude(status__in=_DEAD_CARD_CLAIM)).exists())
 
 
 class OrderDetailView(_OperatorView):
@@ -870,7 +967,7 @@ class OrderDetailView(_OperatorView):
         description=_DETAIL_DESCRIPTION,
         request=envelope_request("OrderDetailEnvelope", OrderDetailRequest),
         responses=envelope_responses(
-            (200, "ok", "Order.", _ORDER_SAMPLE),
+            (200, "ok", "Order.", {**_ORDER_SAMPLE, "has_device_requests": False}),
             (400, "invalid_request", "sync_id or order_no is required.",
              {"errors": {"sync_id": "or order_no is required"}}),
             *_error_rows("unknown_order"),
@@ -893,6 +990,8 @@ class OrderDetailView(_OperatorView):
         except services.OrderRefused as refusal:
             return _refused(refusal)
         data = order_json(order, zone=zone_for(branch.company), next_order_number=_counter_number(request.auth))
+        # orders/detail only (4 Dec 2026); the calling tablet's own requests never count (7 Dec 2026)
+        data["has_device_requests"] = has_device_requests(order, caller=request.auth.device)
         return envelope("ok", "Order.", data)
 
 
@@ -1222,7 +1321,9 @@ off in all.
   card-discount request (`request_sync_id` = the `sync_id` you sent to
   `card-discounts/approval`): it becomes redeemed;
 - `{card_discount_id, card_number, discount_percentage, discount_amount}` -- an
-  automatic discount: recorded as a new redemption.
+  automatic discount: recorded as a new redemption. Add
+  `card_discount_window_id` (optional) when the % came from one of the
+  discount's `time_windows`; an id not of this discount is ignored.
 
 Every other card-discount request on the order still pending, or approved but
 not applied, is cancelled.
@@ -1314,8 +1415,8 @@ _SETTLE_EXAMPLES = [
         "request_sync_id": "01923e2a-11aa-7b22-8c33-d4e5f6a7b8c9", "discount_percentage": "5.00",
         "discount_amount": "5.500"}}),
     _settle_example("automatic card discount", {"card_discount": {
-        "card_discount_id": 7, "card_number": "4111 22** **** 3344", "discount_percentage": "5.00",
-        "discount_amount": "5.500"}}),
+        "card_discount_id": 7, "card_discount_window_id": 4, "card_number": "4111 22** **** 3344",
+        "discount_percentage": "5.00", "discount_amount": "5.500"}}),
     _settle_example(
         "card + manager discount, both on the full 110.000",
         {"card_discount": {"request_sync_id": "01923e2a-11aa-7b22-8c33-d4e5f6a7b8c9", "discount_percentage": "5.00",
@@ -2197,8 +2298,8 @@ _LIST_CARD_DISCOUNT_SAMPLE = {
     "requested_at": "2026-10-02 16:50:00", "decided_by": None, "decided_channel": None, "decided_at": None,
     "decision_note": "", **_LIST_OTHER,
     "details": {"card_type": "Esaad", "card_grade": "Gold", "card_number": "ES-448812",
-                "discount_percent": "20.00", "bill_amount": "100.000", "discount_amount": "20.000",
-                "net_amount": "80.000"},
+                "discount_percent": "20.00", "window_from_time": "18:00", "window_to_time": "20:00",
+                "bill_amount": "100.000", "discount_amount": "20.000", "net_amount": "80.000"},
 }
 
 
@@ -2355,7 +2456,7 @@ _MANAGER_CARD_ROW = {
                 "card_photo": None, "card_photo_id": "01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51",
                 "card_photo_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=display",
                 "card_photo_thumb_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=thumb",
-                "discount_percent": "20.00",
+                "discount_percent": "20.00", "window_from_time": "18:00", "window_to_time": "20:00",
                 "fare_basis": "base", "bill_amount": "100.000", "discount_amount": "20.000",
                 "net_amount": "80.000"},
 }

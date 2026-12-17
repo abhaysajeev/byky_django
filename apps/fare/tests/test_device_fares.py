@@ -41,6 +41,7 @@ from apps.fare.pricing import FareSpec, Price, Rule, Season, resolve, validate_s
 from apps.fare.tests import test_api
 from apps.fare.tests.conftest import make_fare, make_rule, make_season
 from apps.fleet.models import Brand, Category, VehicleType
+from core import money
 from core.enums import ApprovalStatus
 
 # The signed-in till from the HTTP tests, reused as fixtures here.
@@ -333,9 +334,9 @@ def expected_price(fare, day, minute, seen):
     price = found.price
     return fare["pk"], rule_pk(source.season.key if source.season else ""), \
         rule_pk(source.rule.key if source.rule else ""), {
-            "base_fare": str(price.base_fare), "grace_minutes": price.grace_minutes,
+            "base_fare": money.fmt(price.base_fare), "grace_minutes": price.grace_minutes,
             "concurrent_interval_minutes": price.concurrent_interval_minutes,
-            "concurrent_fare": str(price.concurrent_fare), "concurrent_grace_minutes": price.concurrent_grace_minutes,
+            "concurrent_fare": money.fmt(price.concurrent_fare), "concurrent_grace_minutes": price.concurrent_grace_minutes,
         }
 
 

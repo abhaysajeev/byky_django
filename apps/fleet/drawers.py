@@ -510,7 +510,80 @@ VEHICLE = {
     ],
 }
 
+# Inventory Transfer (owner, 30 Nov 2026; apps/fleet/transfers.py). The vehicle
+# picker lists the From branch's active vehicles: byky-transfer.js reloads it
+# (BykyMulti.setOptions) from fleet-transfer-vehicles when the branch changes.
+TRANSFER = {
+    "drawer_id": "drawerTransfer",
+    "scr_name": "transfer",
+    "model": "fleet.InventoryTransfer",
+    "add_label": "Raise Transfer",
+    "title_field": "transfer_no",
+    "hide_active": True,
+    "hide_save_new": True,                  # a transfer is raised once, then followed on its page
+    "save_label": "Raise and send to ERPNext",
+    "sections": [
+        {
+            "title": "Branches",
+            "fields": [
+                {"id": "from_branch", "label": "From branch", "kind": "select", "required": True,
+                 "options_from": "transfer_branches_list", "option_key": "name", "width": 12},
+                {"id": "to_branch", "label": "To branch", "kind": "select", "required": True,
+                 "options_from": "transfer_branches_list", "option_key": "name", "width": 12},
+            ],
+        },
+        {
+            "title": "Vehicles",
+            "fields": [
+                {"id": "vehicles", "label": "Vehicles", "kind": "multiselect", "width": 12, "required": True,
+                 "options_from": "transfer_no_vehicles", "placeholder": "Pick one or more vehicles",
+                 "searchable": True, "search_label": "Search vehicle code or name",
+                 "empty_text": "Pick the From branch to list its vehicles.",
+                 "help": "Vehicles stay rentable until the transfer is confirmed. One out on rent then "
+                         "moves when it is returned."},
+                {"id": "remarks", "label": "Remarks", "kind": "textarea", "width": 12},
+            ],
+        },
+    ],
+}
+
+# Raise warehouse service (owner, 10 Dec 2026; service_requests.raise_on_web):
+# approved at once and sent to ERPNext. The Vehicle list is the station's free
+# vehicles -- byky-service-request.js reloads it when the station changes.
+SERVICE_REQUEST = {
+    "drawer_id": "drawerServiceRequest",
+    "scr_name": "service_request",
+    "model": "fleet.ServiceRequest",
+    "add_label": "Raise Warehouse Service",
+    "title_field": "request_no",
+    "hide_active": True,
+    "hide_save_new": True,                  # raised once, then followed on its page
+    "save_label": "Raise and send to ERPNext",
+    "sections": [
+        {
+            "title": "Vehicle",
+            "fields": [
+                {"id": "branch", "label": "Station", "kind": "select", "required": True,
+                 "options_from": "service_branches_list", "option_key": "name", "width": 12},
+                {"id": "vehicle", "label": "Vehicle", "kind": "select", "required": True,
+                 "options_from": "service_no_vehicles", "option_key": "name", "width": 12,
+                 "help": "The station's vehicles with no open service request."},
+            ],
+        },
+        {
+            "title": "Issue",
+            "fields": [
+                {"id": "issue_type", "label": "Issue Type", "kind": "select", "required": True,
+                 "options_from": "warehouse_issue_types", "option_key": "name", "width": 12,
+                 "help": "Issue types ticked Needs Warehouse Service (Inventory → Issue Types)."},
+                {"id": "issue", "label": "Issue", "kind": "textarea", "required": True, "width": 12},
+            ],
+        },
+    ],
+}
+
 SPECS = {
+    "drawer_transfer": TRANSFER,
     "drawer_brand": BRAND,
     "drawer_category": CATEGORY,
     "drawer_vehicle_type": VEHICLE_TYPE,

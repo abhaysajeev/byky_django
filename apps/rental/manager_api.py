@@ -38,6 +38,7 @@ from apps.rental.serializers import (
     ManagerClaimRevokeRequest,
     ManagerCreditNoteApproveRequest,
     ManagerCreditNoteRejectRequest,
+    ManagerLocationsRequest,
     ManagerPendingCountsRequest,
     ManagerStatesRequest,
     ManagerVehicleMasterRequest,
@@ -111,7 +112,10 @@ _VEHICLES_SAMPLE = {
 }
 _BRANCHES_SAMPLE = {"branches": [
     {"branch_id": 3, "code": "ADC1", "name": "Abu Dhabi Corniche 1", "state_id": 1, "state": "Abu Dhabi",
-     "location": "Corniche"},
+     "location_id": 7, "location": "Corniche"},
+]}
+_LOCATIONS_SAMPLE = {"locations": [
+    {"location_id": 7, "code": "CRN", "name": "Corniche", "state_id": 1, "state": "Abu Dhabi", "branch_count": 2},
 ]}
 
 
@@ -143,8 +147,9 @@ class BranchesView(_ManagerView):
     @extend_schema(
         tags=["Manager Masters"],
         summary="The company's active stations",
-        description="Every **active** station of your company, by name -- send `state_id` for one state's. "
-                    "`branch_id` is what the reports and `requests/list` take.",
+        description="Every **active** station of your company, by name -- send `state_id` for one state's, "
+                    "`location_id` (`locations`) for one location's. Each row carries its `location_id` "
+                    "(owner, 15 Dec 2026). `branch_id` is what the reports and `requests/list` take.",
         request=envelope_request("ManagerBranchesEnvelope", ManagerBranchesRequest, request_data_required=False),
         responses=envelope_responses(
             (200, "ok", "Branches.", _BRANCHES_SAMPLE),
@@ -157,7 +162,35 @@ class BranchesView(_ManagerView):
         values, companies, _, refused = self.values(request, app)
         if refused:
             return refused
-        return envelope("ok", "Branches.", {"branches": reports.branches(companies, values.get("state_id"))})
+        return envelope("ok", "Branches.", {"branches": reports.branches(companies, values.get("state_id"),
+                                                                         values.get("location_id"))})
+
+
+class LocationsView(_ManagerView):
+    """POST /api/v1/{app}/locations -- manager app only."""
+
+    form_class = ManagerLocationsRequest
+
+    @extend_schema(
+        tags=["Manager Masters"],
+        summary="Locations the company has stations in",
+        description="Every location (the area under a state that stations belong to) with at least one "
+                    "**active** station of your company, by name, with its state and how many stations "
+                    "(owner, 15 Dec 2026). Send `state_id` for one state's. `location_id` is what `branches`, "
+                    "`categories` and `vehicle-types` take. `request_data` may be empty.",
+        request=envelope_request("ManagerLocationsEnvelope", ManagerLocationsRequest, request_data_required=False),
+        responses=envelope_responses(
+            (200, "ok", "Locations.", _LOCATIONS_SAMPLE),
+            (400, "invalid_request", "state_id must be a whole number.",
+             {"errors": {"state_id": "must be a whole number"}}),
+            *_COMMON,
+        ),
+    )
+    def post(self, request, app):
+        values, companies, _, refused = self.values(request, app)
+        if refused:
+            return refused
+        return envelope("ok", "Locations.", {"locations": reports.locations(companies, values.get("state_id"))})
 
 
 class CategoriesView(_ManagerView):
@@ -170,16 +203,23 @@ class CategoriesView(_ManagerView):
         summary="The company's vehicle categories",
         description="Every **active, approved** vehicle category of your company, by name -- the master, "
                     "not tied to a station. `category_id` is what `vehicle-types` and "
-                    "`reports/collections/branches` take. `request_data` may be empty.",
+                    "`reports/collections/branches` take. `request_data` may be empty."
+                    + "\n\n**Where the vehicles are** (owner, 15 Dec 2026), all optional: `state_id` (`states`), "
+                    "`location_id` (`locations`), `branch_id` (`branches`) list only the ones with at least one "
+                    "active vehicle at an active station of that state / location / at that station **now** -- "
+                    "a vehicle's station is its current branch, out on rent or not. Sent together they must all "
+                    "hold (a station outside the location finds nothing). One not yours finds nothing (an empty "
+                    "list). Without them, the whole master.",
         request=envelope_request("ManagerCategoriesEnvelope", ManagerCategoriesRequest,
                                  request_data_required=False),
         responses=envelope_responses((200, "ok", "Categories.", _CATEGORIES_SAMPLE), *_COMMON),
     )
     def post(self, request, app):
-        _, companies, _, refused = self.values(request, app)
+        values, companies, _, refused = self.values(request, app)
         if refused:
             return refused
-        return envelope("ok", "Categories.", {"categories": reports.categories(companies)})
+        return envelope("ok", "Categories.", {"categories": reports.categories(
+            companies, values.get("state_id"), values.get("location_id"), values.get("branch_id"))})
 
 
 class VehicleTypesView(_ManagerView):
@@ -193,7 +233,13 @@ class VehicleTypesView(_ManagerView):
         description="Every **active, approved** vehicle type of your company, by name -- the master, not "
                     "tied to a station. Send `category_id` for one category's. `vehicle_type_id` is what "
                     "`reports/orders` and `vehicles/list` take. An unknown `category_id` answers an empty "
-                    "list. `request_data` may be empty.",
+                    "list. `request_data` may be empty."
+                    + "\n\n**Where the vehicles are** (owner, 15 Dec 2026), all optional: `state_id` (`states`), "
+                    "`location_id` (`locations`), `branch_id` (`branches`) list only the ones with at least one "
+                    "active vehicle at an active station of that state / location / at that station **now** -- "
+                    "a vehicle's station is its current branch, out on rent or not. Sent together they must all "
+                    "hold (a station outside the location finds nothing). One not yours finds nothing (an empty "
+                    "list). Without them, the whole master.",
         request=envelope_request("ManagerVehicleTypesEnvelope", ManagerVehicleTypesRequest,
                                  request_data_required=False),
         responses=envelope_responses(
@@ -208,7 +254,9 @@ class VehicleTypesView(_ManagerView):
         if refused:
             return refused
         return envelope("ok", "Vehicle types.",
-                        {"vehicle_types": reports.vehicle_types(companies, values.get("category_id"))})
+                        {"vehicle_types": reports.vehicle_types(companies, values.get("category_id"),
+                                                               values.get("state_id"), values.get("location_id"),
+                                                               values.get("branch_id"))})
 
 
 class VehicleListView(_ManagerView):
@@ -301,14 +349,14 @@ RFID, ignoring case). Paged: `page` (from 1), `page_size` (default 500, up to
 
 # -- Collections ----------------------------------------------------------------------
 
-_TOTAL ={"orders": 1033, "net_amount": "45210.250", "credit_notes": "120.000"}
+_TOTAL ={"orders": 1033, "net_amount": "45210.25", "credit_notes": "120.00"}
 _BY_STATE_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08",
     "states": [
-        {"state_id": 2, "code": "DXB", "name": "Dubai", "orders": 412, "net_amount": "18450.500",
-         "credit_notes": "70.000"},
-        {"state_id": 9, "code": "FUJ", "name": "Fujairah", "orders": 0, "net_amount": "0.000",
-         "credit_notes": "0.000"},
+        {"state_id": 2, "code": "DXB", "name": "Dubai", "orders": 412, "net_amount": "18450.50",
+         "credit_notes": "70.00"},
+        {"state_id": 9, "code": "FUJ", "name": "Fujairah", "orders": 0, "net_amount": "0.00",
+         "credit_notes": "0.00"},
     ],
     "total": _TOTAL,
 }
@@ -316,11 +364,11 @@ _NO_FILTER = {"branch_id": None, "category_id": None, "vehicle_type_id": None}
 _BY_BRANCH_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08", "state_id": 2, **_NO_FILTER,
     "branches": [
-        {"branch_id": 7, "code": "CPG1", "name": "Creek Park Gate 1", "orders": 128, "net_amount": "5320.000",
-         "credit_notes": "0.000", "card_payment": "2200.000", "cash_payment": "3120.000"},
+        {"branch_id": 7, "code": "CPG1", "name": "Creek Park Gate 1", "orders": 128, "net_amount": "5320.00",
+         "credit_notes": "0.00", "card_payment": "2200.00", "cash_payment": "3120.00"},
     ],
-    "total": {"orders": 412, "net_amount": "18450.500", "credit_notes": "70.000",
-              "total_card_payment": "7350.250", "total_cash_payment": "11100.250"},
+    "total": {"orders": 412, "net_amount": "18450.50", "credit_notes": "70.00",
+              "total_card_payment": "7350.25", "total_cash_payment": "11100.25"},
 }
 _BY_STATE_AND_BRANCH_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08", "state_id": None, **_NO_FILTER,
@@ -330,16 +378,16 @@ _BY_STATE_AND_BRANCH_SAMPLE = {
         {"state_id": 1, "code": "AUH", "name": "Abu Dhabi",
          "branches": [
              {"branch_id": 3, "code": "ADC1", "name": "Abu Dhabi Corniche 1", "orders": 96,
-              "net_amount": "4100.000", "credit_notes": "50.000", "card_payment": "1500.000",
-              "cash_payment": "2600.000"},
+              "net_amount": "4100.00", "credit_notes": "50.00", "card_payment": "1500.00",
+              "cash_payment": "2600.00"},
          ],
-         "summary": {"orders": 96, "net_amount": "4100.000", "credit_notes": "50.000",
-                     "total_card_payment": "1500.000", "total_cash_payment": "2600.000"}},
+         "summary": {"orders": 96, "net_amount": "4100.00", "credit_notes": "50.00",
+                     "total_card_payment": "1500.00", "total_cash_payment": "2600.00"}},
     ],
-    "total": {"orders": 508, "net_amount": "22550.500", "credit_notes": "120.000",
-              "total_card_payment": "8850.250", "total_cash_payment": "13700.250"},
+    "total": {"orders": 508, "net_amount": "22550.50", "credit_notes": "120.00",
+              "total_card_payment": "8850.25", "total_cash_payment": "13700.25"},
 }
-_SHARE_TOTAL = {"orders": 40, "net_amount": "1800.000", "credit_notes": None,
+_SHARE_TOTAL = {"orders": 40, "net_amount": "1800.00", "credit_notes": None,
                 "total_card_payment": None, "total_cash_payment": None}
 _BY_SHARE_SAMPLE = {
     "from_date": "2026-10-01", "to_date": "2026-10-08", "state_id": None, "branch_id": None,
@@ -348,7 +396,7 @@ _BY_SHARE_SAMPLE = {
         {"state_id": 2, "code": "DXB", "name": "Dubai",
          "branches": [
              {"branch_id": 7, "code": "CPG1", "name": "Creek Park Gate 1", "orders": 40,
-              "net_amount": "1800.000", "credit_notes": None, "card_payment": None, "cash_payment": None},
+              "net_amount": "1800.00", "credit_notes": None, "card_payment": None, "cash_payment": None},
          ],
          "summary": _SHARE_TOTAL},
     ],
@@ -395,9 +443,11 @@ class CollectionsByBranchView(_ManagerView):
                     "`states[]`, each with `state_id`, `code`, `name`, its `branches` (highest first) and "
                     "its `summary`; states highest first; then the grand `total`. `state_id` comes back "
                     "`null`. A state's `summary` has the same keys as `total`.\n\n"
-                    "Every active station is listed (0 when it sold nothing); a closed station only when it "
-                    "sold in the range; a state only when it has a listed station. A state with no stations "
-                    "of yours answers an empty list.\n\n"
+                    "**Only stations with something in the range** -- at least one settled order (a free, "
+                    "complimentary one included) or credit note (owner, 15 Dec 2026). A station that sold "
+                    "nothing is left out, open or closed; a state only when it has a listed station. With "
+                    "`category_id` / `vehicle_type_id`, a station is listed only when that share has an "
+                    "order. Nothing anywhere answers an empty list and zero totals.\n\n"
                     "**More filters, all optional** -- the shape stays as above, the figures follow them:\n"
                     "- `branch_id` -- one station (`branches`); not yours is `unknown_branch`;\n"
                     "- `category_id` (`categories`) / `vehicle_type_id` (`vehicle-types`) -- that "
@@ -450,9 +500,9 @@ _ORDER_SAMPLE = {
     "station_name": "Creek Park Gate 1", "customer_name": "Ahmed Al Mansoori", "customer_mobile": "971501234567",
     "booked_at": "2026-10-08 08:58:10", "start_time": "2026-10-08 09:00:00", "end_time": "2026-10-08 11:00:00",
     "duration_minutes": 120, "order_status": "partially_received",
-    "order_status_label": "Partially Received", "amount": "250.000",
-    "advance_paid": "100.000", "invoice_no": None,
-    "credit_note": {"credit_note_no": "ABCO1105700000004CN", "status": "approved", "net_amount": "20.000"},
+    "order_status_label": "Partially Received", "amount": "250.00",
+    "advance_paid": "100.00", "invoice_no": None,
+    "credit_note": {"credit_note_no": "ABCO1105700000004CN", "status": "approved", "net_amount": "20.00"},
     "vehicles": [
         {"vehicle_id": 104, "vehicle_name": "QUAD-04", "vehicle_type_id": 6, "vehicle_type": "Quad",
          "vehicle_status": "running",
@@ -462,7 +512,7 @@ _ORDER_SAMPLE = {
          "start_time": "2026-10-08 09:00:00", "end_time": "2026-10-08 10:05:00", "minutes": 65},
     ],
     "payments": [
-        {"mode": "Cash", "kind": "advance", "amount": "100.000", "reference_no": "",
+        {"mode": "Cash", "kind": "advance", "amount": "100.00", "reference_no": "",
          "paid_at": "2026-10-08 08:58:10"},
     ],
 }
@@ -582,8 +632,8 @@ _CREDIT_NOTE_ROW = {
     "credit_note_id": "01a1013d-fa97-7179-93ae-3ae25842f1ce", "status": "pending", "source": "device",
     "credit_note_no": None,
     "order": {"order_id": "01923e1c-0a11-7b22-8c33-d4e5f6a7b8c9", "order_no": "ADC1019000231",
-              "customer_name": "Ahmed Al Mansoori", "customer_mobile": "971501234567", "net_amount": "100.000"},
-    "invoice": {"invoice_no": "ADC1019000231", "net_amount": "100.000"},
+              "customer_name": "Ahmed Al Mansoori", "customer_mobile": "971501234567", "net_amount": "100.00"},
+    "invoice": {"invoice_no": "ADC1019000231", "net_amount": "100.00"},
     "branch_id": 3, "station": "Abu Dhabi Corniche 1",
     "requested_by": "Rashed", "requested_at": "2026-10-08 17:05:00", "reason": "Bike broke down after 10 min",
     "net_amount": None, "tax_amount": None, "taxable_amount": None,
@@ -591,7 +641,7 @@ _CREDIT_NOTE_ROW = {
 }
 _CREDIT_NOTE_ISSUED = {
     **_CREDIT_NOTE_ROW, "status": "approved", "credit_note_no": "ADC1019000231CN",
-    "net_amount": "40.000", "tax_amount": "1.905", "taxable_amount": "38.095",
+    "net_amount": "40.00", "tax_amount": "1.91", "taxable_amount": "38.10",
     "decided_by": "Sara K", "decided_channel": "manager", "decided_at": "2026-10-08 17:20:00",
     "decision_remark": "Refund for the broken bike",
 }
@@ -604,7 +654,8 @@ _CLAIM_ROW = {
     "card_photo_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=display",
     "card_photo_thumb_url": "/api/v1/manager/photos/01a14a3c-77d2-7f1e-9a10-3f7c2b9d4e51?size=thumb",
     "discount_percent": "20.00", "fare_basis": "base",
-    "bill_amount": "100.000", "discount_amount": "20.000", "net_amount": "80.000",
+    "window_from_time": "18:00", "window_to_time": "20:00",
+    "bill_amount": "100.00", "discount_amount": "20.00", "net_amount": "80.00",
     "branch_id": 3, "station": "Abu Dhabi Corniche 1",
     "requested_by": "Rashed", "requested_at": "2026-10-08 16:50:00",
     "decided_by": None, "decided_channel": None, "decided_at": None, "remarks": "",

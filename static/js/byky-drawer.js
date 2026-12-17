@@ -446,7 +446,11 @@
             ? !!record[key] : el.dataset.defaultChecked === 'true';
           return;
         }
-        el.value = mode === 'edit' && record ? (record[key] || '') : (el.dataset.default || '');
+        var value = mode === 'edit' && record ? (record[key] || '') : (el.dataset.default || '');
+        /* A date field goes through its picker, so the calendar opens on the
+           saved date rather than today's month (QA, 7 Dec 2026). */
+        if (el._flatpickr && window.BykyDate) window.BykyDate.setValue(el, value);
+        else el.value = value;
         if (el.tagName === 'SELECT') el.classList.toggle('has-value', !!el.value);
         /* readOnly is meaningless on a select, so lock those with disabled */
         if (el.dataset.lockOnEdit === 'true') {

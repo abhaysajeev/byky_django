@@ -366,3 +366,61 @@ def test_duty_branch_is_the_operator_apps_only(client, world, operator, manager,
     response = call(client, url, {}, token={"manager": manager, "staff": staff_app}[who])
 
     assert (response.status_code, response.json()["code"]) == (403, "wrong_channel")
+
+
+# -- operator duty/my: punch flags per shift (owner, 10 Dec 2026) ------------------------
+
+
+def _punch(employee, when, punch_type, punch_in=None, auto=False):
+    from apps.crew.models import Attendance, AttendanceSource, ClosedBy
+    from core.ids import uuid7
+
+    return Attendance.objects.create(
+        id=uuid7(), source=AttendanceSource.AUTO_CLOSE if auto else AttendanceSource.SELF, punch_type=punch_type,
+        punch_in=punch_in, employee=employee, employee_code=employee.employee_code, employee_name="x",
+        rms_installation_id="" if auto else "phone-1", rms_scan_time=when,
+        closed_by=ClosedBy.DUTY_ROSTER if auto else "")
+
+
+def _flags(day):
+    return tuple(day[f"shift{n}_punched_{w}"] for n in (1, 2) for w in ("in", "out"))
+
+
+def test_operator_my_roster_says_which_shifts_are_punched(client, world, operator):
+    from apps.crew.models import PunchType
+
+    _, _, days = _upcoming(world)
+    me = world["operator"]
+    today = working(me, world["auh1"], days[0], start=8, hours=6)          # 08:00-14:00
+    today.shift2_start, today.shift2_end = at(days[0], 17), at(days[0], 21)
+    today.save(update_fields=["shift2_start", "shift2_end"])
+    first = _punch(me, at(days[0], 7) + datetime.timedelta(minutes=50), PunchType.PUNCH_IN)
+    _punch(me, at(days[0], 14), PunchType.PUNCH_OUT, punch_in=first)
+    second = _punch(me, at(days[0], 16) + datetime.timedelta(minutes=55), PunchType.PUNCH_IN)
+    _punch(me, at(days[0], 21), PunchType.PUNCH_OUT, punch_in=second, auto=True)   # auto-close counts
+    working(me, world["auh1"], days[1])                                     # one shift, nothing punched
+    DutyRoster.objects.create(employee=me, date=days[2], day_type=DutyRosterDayType.WEEK_OFF)
+
+    data = call(client, "/api/v1/operator/duty/my", {}, token=operator).json()["data"]
+
+    assert _flags(data["days"][0]) == (True, True, True, True)
+    assert _flags(data["days"][1]) == (False, False, None, None)
+    assert _flags(data["days"][2]) == (None, None, None, None)                # week off
+    assert _flags(data["days"][3]) == (None, None, None, None)                # not set
+
+
+def test_an_open_punch_in_is_punched_in_not_out(client, world, operator):
+    from apps.crew.models import PunchType
+
+    _, _, days = _upcoming(world)
+    working(world["operator"], world["auh1"], days[0], start=8, hours=6)
+    _punch(world["operator"], at(days[0], 9), PunchType.PUNCH_IN)
+
+    day = call(client, "/api/v1/operator/duty/my", {}, token=operator).json()["data"]["days"][0]
+
+    assert _flags(day) == (True, False, None, None)
+
+
+def test_the_employee_app_has_no_punch_flags(client, world, staff_app):
+    day = call(client, "/api/v1/employee/duty/my", {}, token=staff_app).json()["data"]["days"][0]
+    assert "shift1_punched_in" not in day

@@ -3,12 +3,19 @@ discount redeemed, the order completed and the invoice issued
 (order_lifecycle_design.md 3.4) -- and every way a settle is refused."""
 
 import copy
+import datetime
 from decimal import Decimal
 
 import pytest
 from django.utils import timezone
 
-from apps.discount.models import CardDiscountClaim, CardGrade, CardType, ClaimStatus
+from apps.discount.models import (
+    CardDiscountClaim,
+    CardDiscountWindow,
+    CardGrade,
+    CardType,
+    ClaimStatus,
+)
 from apps.discount.tests.conftest import make_claim, make_discount
 from apps.fare.tests.test_api import shape
 from apps.rental import api
@@ -124,6 +131,35 @@ def test_the_design_example_settles_redeems_and_invoices(client, world, token, s
     assert [(p["mode"], p["kind"], p["amount"]) for p in invoice.payments] == [
         ("Cash", "advance", "60.000"), ("Card", "advance", "40.000"), ("Card", "settlement", "4.500")]
     assert OrderEvent.objects.get(pk=request_data["sync_id"]).action == "settle"
+
+
+def _settle_automatic_with_window(client, token, shop, returned, automatic, window_id):
+    request_data = bill(
+        returned, shop, tax_percentage="0.00", tax_amount="0.000", net_amount="88.000",
+        card_discount={"card_discount_id": automatic.pk, "card_discount_window_id": window_id,
+                       "card_number": "FAM-0091", "discount_percentage": "20.00", "discount_amount": "22.000"},
+        payments=[{"sync_id": str(uuid7()), "kind": "refund", "payment_mode_id": shop["cash"].pk,
+                   "amount": "12.000", "reference_no": "R-17", "reference_date": "2026-10-02",
+                   "paid_at": "2026-10-02 17:13:30"}],
+    )
+    settle(client, token, request_data)
+    return CardDiscountClaim.objects.get(card_discount=automatic)
+
+
+def test_an_automatic_discount_keeps_the_time_window_it_came_from(client, world, token, shop, grade, returned):
+    """Owner, 15 Dec 2026: the claim records the window, with its times."""
+    automatic = make_discount(grade, percent="20")
+    window = CardDiscountWindow.objects.create(card_discount=automatic, weekdays=list(range(7)),
+                                               from_time=datetime.time(18), to_time=datetime.time(20),
+                                               discount_percent=Decimal("20"))
+    claim = _settle_automatic_with_window(client, token, shop, returned, automatic, window.pk)
+    assert (claim.card_discount_window, claim.window_label) == (window, "18:00–20:00")
+
+
+def test_a_stale_window_id_never_blocks_a_settle(client, world, token, shop, grade, returned):
+    automatic = make_discount(grade, percent="20")
+    claim = _settle_automatic_with_window(client, token, shop, returned, automatic, 999999)
+    assert (claim.status, claim.card_discount_window, claim.window_label) == (ClaimStatus.REDEEMED, None, "")
 
 
 def test_an_automatic_discount_is_recorded_and_an_overpayment_refunded(client, world, token, shop, grade,

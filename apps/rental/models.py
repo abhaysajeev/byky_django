@@ -208,6 +208,31 @@ class CustomerBlockLog(TimeStampedModel):
         return f"{self.customer} {self.get_action_display().lower()} {self.at:%Y-%m-%d}"
 
 
+class CustomerChange(TimeStampedModel):
+    """Every edit of a customer from the operator app (owner, 10 Dec 2026 for the
+    name, 15 Dec 2026 for every field): one row per update, `changes` holding each
+    changed field's old and new value as text, {"first_name": {"old": "A", "new":
+    "B"}}. A log for debugging: never edited, shown on no screen. Who did it is
+    created_by; `at` is when. Only the customer record changes -- orders and
+    invoices keep the name they were saved with."""
+
+    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="changes")
+    company = models.ForeignKey("company.Company", on_delete=models.PROTECT, related_name="+")
+    changes = models.JSONField()
+    # The tablet and station it was changed from.
+    device = models.ForeignKey("devices.Device", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    branch = models.ForeignKey("company.Branch", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    at = models.DateTimeField()
+
+    class Meta:
+        db_table = "customer_change"
+        ordering = ["-at", "-id"]
+        indexes = [models.Index(fields=["company", "-at"]), models.Index(fields=["customer"])]
+
+    def __str__(self):
+        return f"{self.customer_id}: {', '.join(self.changes)} {self.at:%Y-%m-%d}"
+
+
 # --- Order ---------------------------------------------------------------------
 #
 # The design is order_lifecycle_design.md (section 4). Traced against the

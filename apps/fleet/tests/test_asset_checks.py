@@ -191,3 +191,78 @@ def test_web_list_is_read_only(client, world, token, assets):
 
     RolePermission.objects.filter(role=browser.role, page__code="fleet.asset_check").update(can_read=False)
     assert browser.get("/fleet/asset-check/list/").status_code == 403
+
+
+# -- to_datetime: this business day so far (owner, 4 Dec 2026) ----------------------------
+
+
+def _day_start(world, at):
+    import datetime
+
+    from apps.company.models import CompanyConfig
+
+    CompanyConfig.objects.update_or_create(company=world["company"],
+                                           defaults={"report_day_start": datetime.time(*at) if at else None})
+
+
+def _checks_at(client, token, assets, *times):
+    for at in times:
+        checked(client, token, assets["cam"], checked_at=at, status="active")
+
+
+def _window(client, token, **request_data):
+    body = call(client, LIST.format("operator"), request_data, token=token).json()
+    assert body["code"] == "ok", body
+    return body["data"]
+
+
+def test_to_datetime_returns_this_business_day_up_to_that_time(client, world, token, assets):
+    _day_start(world, (4, 0))
+    _checks_at(client, token, assets, "2026-12-04 03:59:59", "2026-12-04 04:00:00", "2026-12-04 21:15:00",
+               "2026-12-04 21:15:01")
+    data = _window(client, token, to_datetime="2026-12-04 21:15:00")
+    assert [c["checked_at"] for c in data["checks"]] == ["2026-12-04 21:15:00", "2026-12-04 04:00:00"]
+    assert (data["from_datetime"], data["to_datetime"]) == ("2026-12-04 04:00:00", "2026-12-04 21:15:00")
+
+
+def test_after_midnight_belongs_to_the_day_before(client, world, token, assets):
+    _day_start(world, (4, 0))
+    _checks_at(client, token, assets, "2026-12-04 03:00:00", "2026-12-04 18:00:00", "2026-12-05 01:00:00")
+    data = _window(client, token, to_datetime="2026-12-05 01:30:00")
+    assert [c["checked_at"] for c in data["checks"]] == ["2026-12-05 01:00:00", "2026-12-04 18:00:00"]
+    assert data["from_datetime"] == "2026-12-04 04:00:00"
+
+
+def test_no_day_start_saved_means_midnight(client, world, token, assets):
+    _day_start(world, None)
+    _checks_at(client, token, assets, "2026-12-03 23:59:00", "2026-12-04 00:00:00", "2026-12-04 09:00:00")
+    data = _window(client, token, to_datetime="2026-12-04 10:00:00")
+    assert [c["checked_at"] for c in data["checks"]] == ["2026-12-04 09:00:00", "2026-12-04 00:00:00"]
+    assert data["from_datetime"] == "2026-12-04 00:00:00"
+
+
+def test_to_datetime_keeps_mine_and_status(client, world, token, assets):
+    _day_start(world, (4, 0))
+    checked(client, token, assets["cam"], checked_at="2026-12-04 10:00:00", status="active")
+    checked(client, token, assets["cam"], checked_at="2026-12-04 11:00:00", status="needs_inspection")
+    other = orders.sign_in_tablet(client, world, code="OPR002", installation_id="till-2", branch=world["adc1"])
+    checked(client, other, assets["cam"], checked_at="2026-12-04 12:00:00", status="active")
+    assert _window(client, token, to_datetime="2026-12-04 20:00:00")["total"] == 3
+    assert _window(client, token, to_datetime="2026-12-04 20:00:00", mine=True)["total"] == 2
+    assert _window(client, token, to_datetime="2026-12-04 20:00:00", status="active")["total"] == 2
+
+
+def test_to_datetime_with_dates_is_refused(client, world, token, assets):
+    for dates in ({"from_date": "2026-12-04"}, {"to_date": "2026-12-04"}):
+        response = call(client, LIST.format("operator"), {"to_datetime": "2026-12-04 20:00:00", **dates},
+                        token=token)
+        assert (response.status_code, response.json()["code"]) == (400, "invalid_request")
+        assert "to_datetime" in response.json()["data"]["errors"]
+    bad = call(client, LIST.format("operator"), {"to_datetime": "2026-12-04"}, token=token)
+    assert (bad.status_code, bad.json()["code"]) == (400, "invalid_request")
+
+
+def test_dates_alone_work_as_before_and_carry_no_window(client, world, token, assets):
+    _checks_at(client, token, assets, "2026-12-03 10:00:00", "2026-12-04 10:00:00")
+    data = _window(client, token, from_date="2026-12-04", to_date="2026-12-04")
+    assert data["total"] == 1 and "from_datetime" not in data and "to_datetime" not in data

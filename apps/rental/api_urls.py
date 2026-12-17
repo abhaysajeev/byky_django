@@ -10,6 +10,7 @@ from apps.rental import api, cart_api, manager_api, test_ride_api
 urlpatterns = [
     path("customers/lookup", api.CustomerLookupView.as_view(), name="api-app-customer-lookup"),
     path("customers/create", api.CustomerCreateView.as_view(), name="api-app-customer-create"),
+    path("customers/update-name", api.CustomerUpdateView.as_view(), name="api-app-customer-update-name"),
     path("customers/blocked", api.CustomerBlockedView.as_view(), name="api-app-customer-blocked"),
     path("orders", api.OrderCreateView.as_view(), name="api-app-order-create"),
     path("orders/detail", api.OrderDetailView.as_view(), name="api-app-order-detail"),
@@ -45,6 +46,7 @@ urlpatterns = [
     path("requests/revoke", api.ManagerRequestRevokeView.as_view(), name="api-app-request-revoke"),
     path("states", manager_api.StatesView.as_view(), name="api-app-states"),
     path("branches", manager_api.BranchesView.as_view(), name="api-app-branches"),
+    path("locations", manager_api.LocationsView.as_view(), name="api-app-locations"),
     path("categories", manager_api.CategoriesView.as_view(), name="api-app-categories"),
     path("vehicle-types", manager_api.VehicleTypesView.as_view(), name="api-app-vehicle-types"),
     # Not "vehicles": that is the operator app's vehicles at its station (apps/fleet).

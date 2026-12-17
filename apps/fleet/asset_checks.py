@@ -18,6 +18,7 @@ from apps.fleet.models import Asset, AssetCheck
 from apps.photos import services as photo_services
 from apps.photos.models import PhotoPurpose
 from core.enums import Channel
+from core.timezones import day_start_for
 
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 PAGE_SIZE = 50
@@ -97,18 +98,34 @@ def between(rows, zone, from_date=None, to_date=None):
     return rows
 
 
+def business_window(company, until, zone):
+    """(start, until): from the start of the business day `until` falls in --
+    Configurations' report day start (04:00), midnight when none is saved -- up
+    to `until`. 01:30 with a 04:00 start belongs to the day before."""
+    local = until.astimezone(zone)
+    start = day_start_for(company)
+    day = local.date() if local.time() >= start else local.date() - datetime.timedelta(days=1)
+    return datetime.datetime.combine(day, start, tzinfo=zone), until
+
+
 def page_of(rows, page):
     page = Paginator(with_rows(rows).order_by("-checked_at", "-pk"), PAGE_SIZE).get_page(page)
     return list(page.object_list), page
 
 
-def station_list(branch, *, device=None, status=None, from_date=None, to_date=None, zone=None, page=1):
+def station_list(branch, *, device=None, status=None, from_date=None, to_date=None, window=None, zone=None,
+                 page=1):
+    """`window` (business_window) replaces the dates: start included, end included."""
     rows = AssetCheck.objects.filter(branch=branch)
     if device is not None:
         rows = rows.filter(device=device)
     if status:
         rows = rows.filter(status=status)
-    return page_of(between(rows, zone, from_date, to_date) if zone else rows, page)
+    if window is not None:
+        rows = rows.filter(checked_at__gte=window[0], checked_at__lte=window[1])
+    elif zone:
+        rows = between(rows, zone, from_date, to_date)
+    return page_of(rows, page)
 
 
 def company_list(company_ids, *, state_id=None, branch_id=None, asset_id=None, asset_type_id=None,

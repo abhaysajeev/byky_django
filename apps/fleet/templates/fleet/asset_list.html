@@ -3,6 +3,16 @@
 
 {% block title %}Asset - Inventory{% endblock title %}
 
+{% block vendor_css %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'vendor/libs/flatpickr/flatpickr.css' %}" />
+{% endblock vendor_css %}
+
+{% block vendor_js %}
+{{ block.super }}
+<script src="{% static 'vendor/libs/flatpickr/flatpickr.js' %}"></script>
+{% endblock vendor_js %}
+
 {% block page_css %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static 'css/byky-screen.css' %}" />
@@ -11,6 +21,8 @@
 {% block page_js %}
 {{ block.super }}
 <script src="{% static 'js/byky-screen.js' %}"></script>
+{% comment %}The warranty dates are drawer kind "date": without these two they were plain text boxes (QA, 7 Dec 2026).{% endcomment %}
+<script src="{% static 'js/byky-datepicker.js' %}"></script>
 {% endblock page_js %}
 
 {% block content %}

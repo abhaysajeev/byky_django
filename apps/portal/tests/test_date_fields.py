@@ -50,6 +50,7 @@ DATE_KINDS = {"date", "datetime"}
 SCREENS_WITH_DATES = [
     "/crew/employee/list/",
     "/fare/add/",
+    "/fleet/asset/list/",              # warranty dates -- had no picker until 7 Dec 2026
 ]
 
 

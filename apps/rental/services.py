@@ -17,7 +17,7 @@ from apps.devices.models import BillKind
 from apps.discount import services as discount_services
 from apps.fare import package_device
 from apps.fare.models import Fare, Package
-from apps.fleet import service_requests
+from apps.fleet import service_requests, transfers
 from apps.fleet.models import Vehicle
 from apps.rental import holds, live, station_sync, test_rides
 from apps.rental.counted import counted
@@ -87,6 +87,60 @@ def customer_by_phone(company, full_number):
     if customer is None:
         raise UnknownCustomer()
     return customer
+
+
+# What the operator app may change on an existing customer (owner, 15 Dec 2026):
+# what it may set on a new one, less the phone -- the phone is how a customer is
+# found, so it stays as registered.
+CUSTOMER_EDITABLE = (
+    "first_name", "last_name", "gender", "date_of_birth", "nationality", "id_type", "id_no",
+    "email", "address", "remarks",
+)
+
+
+def _as_text(value):
+    if value is None:
+        return ""
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def update_customer(user, company, customer_id, values, *, device=None, branch=None):
+    """(customer, changed_fields) -- the operator app's customer edit (owner,
+    10 Dec 2026 for the name, 15 Dec 2026 for every field but the phone). Any
+    signed-in operator; the customer must be this company's. Only the fields in
+    `values` change; text is trimmed, "" / None clears. Only the customer record
+    changes: orders and invoices keep the name they were saved with. A real
+    change is logged once per update (CustomerChange, old and new of each field,
+    shown on no screen); sending the current values again changes and logs
+    nothing."""
+    from apps.rental.models import CustomerChange
+
+    wanted = {}
+    for field in CUSTOMER_EDITABLE:
+        if field in values:
+            value = values[field]
+            wanted[field] = value.strip() if isinstance(value, str) else value
+    with transaction.atomic():
+        customer = Customer.objects.select_for_update().filter(company=company, pk=customer_id).first()
+        if customer is None:
+            raise UnknownCustomer()
+        changes = {}
+        for field, value in wanted.items():
+            if field == "date_of_birth":
+                current = getattr(customer, field)
+            else:
+                current = getattr(customer, field) or ""
+                value = value or ""
+            if current != value:
+                changes[field] = {"old": _as_text(current), "new": _as_text(value)}
+                setattr(customer, field, value)
+        if not changes:
+            return customer, []
+        CustomerChange.objects.create(customer=customer, company=company, device=device, branch=branch,
+                                      at=timezone.now(), changes=changes, created_by=user, modified_by=user)
+        customer.modified_by = user
+        customer.save(update_fields=[*changes, "modified_by", "modified_on"])
+    return customer, list(changes)
 
 
 def record_payment(order, *, payment_id, kind, mode, amount, paid_at, device=None, user=None,
@@ -650,7 +704,7 @@ def _book(session, values, reply_for, *, replay=False):
     order.refresh_from_db()        # paid_amount, balance_due, payment_status: computed by the database
     event = {
         "action": OrderAction.BOOK, "happened_at": values["booked_at"], "device": device, "user": user,
-        "detail": {"items": len(items_input), "advance": str(sum(p["amount"] for p in payments_input))},
+        "detail": {"items": len(items_input), "advance": money.fmt(sum(p["amount"] for p in payments_input))},
     }
     return order, event, reply_for(order)
 
@@ -770,7 +824,8 @@ def return_item(session, values, request_data, reply_for):
         if values["total_amount"] != item.base_fare + values["overtime_amount"]:
             raise OrderRefused(
                 "amount_mismatch",
-                f"total_amount must be base_fare {item.base_fare} + overtime_amount {values['overtime_amount']}.",
+                f"total_amount must be base_fare {money.fmt(item.base_fare)} + "
+                f"overtime_amount {money.fmt(values['overtime_amount'])}.",
             )
         item.status, item.end_time = OrderItemStatus.RETURNED, values["returned_at"]
         item.return_pending_at = None           # its parked return, if any, is recorded now
@@ -778,11 +833,12 @@ def return_item(session, values, request_data, reply_for):
         item.overtime_amount, item.total_amount = values["overtime_amount"], values["total_amount"]
         item.modified_by = session.user
         item.save()
+        transfers.release_after_commit([item.vehicle_id])
         event = {
             "action": OrderAction.RETURN, "item": item, "happened_at": values["returned_at"],
             "device": session.device, "user": session.user,
-            "detail": {"run_minutes": item.run_minutes, "overtime_amount": str(item.overtime_amount),
-                       "total_amount": str(item.total_amount)},
+            "detail": {"run_minutes": item.run_minutes, "overtime_amount": money.fmt(item.overtime_amount),
+                       "total_amount": money.fmt(item.total_amount)},
         }
         return order, event, reply_for(order)
 
@@ -814,7 +870,7 @@ def add_item(session, values, request_data, reply_for, *, replay=False):
         event = {
             "action": OrderAction.ADD, "new_item": line, "happened_at": values["added_at"],
             "device": session.device, "user": session.user,
-            "detail": {"vehicle_id": line.vehicle_id, "advance": str(sum(p["amount"] for p in payments))},
+            "detail": {"vehicle_id": line.vehicle_id, "advance": money.fmt(sum(p["amount"] for p in payments))},
         }
         return order, event, reply_for(order)
 
@@ -852,6 +908,7 @@ def replace_item(session, values, request_data, reply_for, *, replay=False):
         old.status, old.end_time, old.reason = OrderItemStatus.REPLACED, values["replaced_at"], values["reason"]
         old.modified_by = session.user
         old.save()
+        transfers.release_after_commit([old.vehicle_id])
         refs = _line_refs(order.company, session.branch, [new_item], order_id=order.pk,
                           session=session, replay=replay)
         [line] = _new_lines(order, [new_item], refs, session.user, replaced_item=old)
@@ -880,6 +937,7 @@ def remove_item(session, values, request_data, reply_for):
         line.status, line.end_time, line.reason = OrderItemStatus.REMOVED, values["removed_at"], values["reason"]
         line.modified_by = session.user
         line.save()
+        transfers.release_after_commit([line.vehicle_id])
         event = {
             "action": OrderAction.REMOVE, "item": line, "happened_at": values["removed_at"],
             "device": session.device, "user": session.user,
@@ -928,7 +986,7 @@ def record_payments(session, values, request_data, reply_for):
         event = {
             "action": OrderAction.PAYMENT, "happened_at": entries[0]["paid_at"],
             "device": session.device, "user": session.user,
-            "detail": {"kind": kind, "total": str(sum(p["amount"] for p in entries)), "count": len(entries)},
+            "detail": {"kind": kind, "total": money.fmt(sum(p["amount"] for p in entries)), "count": len(entries)},
         }
         return order, event, reply_for(order)
 
@@ -993,7 +1051,7 @@ def settle_order(session, values, request_data, reply_for):
         if values["net_amount"] != expected_net:
             raise OrderRefused(
                 "amount_mismatch",
-                f"net_amount must be subtotal - discount_amount + rounding_adjustment = {expected_net} "
+                f"net_amount must be subtotal - discount_amount + rounding_adjustment = {money.fmt(expected_net)} "
                 f"(VAT is included in the fares, not added).",
             )
         if not free and card_amount + manager_amount > values["subtotal"] and (
@@ -1040,13 +1098,13 @@ def settle_order(session, values, request_data, reply_for):
         if order.amount_refunded > order.amount_received:
             raise OrderRefused(
                 "refund_exceeds_received",
-                f"Refunded {order.amount_refunded} but only {order.amount_received} was received.",
+                f"Refunded {money.fmt(order.amount_refunded)} but only {money.fmt(order.amount_received)} was received.",
             )
         if order.paid_amount > values["net_amount"]:
             raise OrderRefused(
                 "overpaid",
-                f"Paid {order.paid_amount} against a bill of {values['net_amount']}: "
-                f"refund the extra {order.paid_amount - values['net_amount']}.",
+                f"Paid {money.fmt(order.paid_amount)} against a bill of {money.fmt(values['net_amount'])}: "
+                f"refund the extra {money.fmt(order.paid_amount - values['net_amount'])}.",
             )
 
         order.subtotal, order.tax_percentage = values["subtotal"], values["tax_percentage"]
@@ -1080,7 +1138,7 @@ def settle_order(session, values, request_data, reply_for):
         event = {
             "action": OrderAction.SETTLE, "happened_at": values["settled_at"],
             "device": session.device, "user": session.user,
-            "detail": {"net_amount": str(order.net_amount), "discount_amount": str(order.discount_amount),
+            "detail": {"net_amount": money.fmt(order.net_amount), "discount_amount": money.fmt(order.discount_amount),
                        "payments": len(payments)},
         }
         return order, event, reply_for(order)
@@ -1179,7 +1237,7 @@ def issue_invoice(order, billed_items, session, *, at, discount_source="", star_
         rounding_adjustment=order.rounding_adjustment, net_amount=order.net_amount, star_rating=star_rating,
         rating_remarks=rating_remarks or "",
         payments=[
-            {"mode": payment.mode.name, "kind": payment.kind, "amount": str(payment.amount),
+            {"mode": payment.mode.name, "kind": payment.kind, "amount": money.fmt(payment.amount),
              "reference_no": payment.reference_no}
             for payment in order.payments.select_related("mode").order_by("paid_at", "created_on")
         ],
