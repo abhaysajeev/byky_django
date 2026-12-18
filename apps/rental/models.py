@@ -293,8 +293,10 @@ class Order(TimeStampedModel):
 
     company = models.ForeignKey("company.Company", on_delete=models.PROTECT, related_name="orders")
     branch = models.ForeignKey("company.Branch", on_delete=models.PROTECT, related_name="orders")
-    device = models.ForeignKey("devices.Device", on_delete=models.PROTECT, related_name="orders")
-    customer = models.ForeignKey(Customer, on_delete=models.PROTECT, related_name="orders")
+    # Empty only on a suspense bill (below): made on the web, by no tablet, and
+    # for a customer who may not be registered.
+    device = models.ForeignKey("devices.Device", null=True, blank=True, on_delete=models.PROTECT, related_name="orders")
+    customer = models.ForeignKey(Customer, null=True, blank=True, on_delete=models.PROTECT, related_name="orders")
     # The customer as at booking, beside the FK: the customer's own record can
     # change afterwards. customer_mobile is the full number (Customer.mobile_full).
     customer_name = models.CharField(max_length=200, blank=True)
@@ -307,6 +309,10 @@ class Order(TimeStampedModel):
     transaction_no = models.CharField(max_length=30, blank=True)
 
     status = models.CharField(max_length=20, choices=OrderStatus.choices, default=OrderStatus.ACTIVE)
+    # A bill an admin made on the web from an Excess suspense entry (owner, 18 Dec
+    # 2026; apps/rental/suspense.create_bill): numbered SUS<prefix>NNNNNN, settled
+    # at once, with no device and, for a new phone, no customer record.
+    is_suspense_bill = models.BooleanField(default=False)
     is_direct_bill = models.BooleanField(default=False)
     is_hotel_order = models.BooleanField(default=False)
     hotel_commission = models.DecimalField(**MONEY, default=0)
@@ -378,6 +384,16 @@ class Order(TimeStampedModel):
                     amount_received__gte=0, amount_refunded__gte=0,
                 ),
                 name="order_amounts_not_negative",
+            ),
+            # a tablet order has its tablet and its customer; only a suspense bill may lack them
+            models.CheckConstraint(
+                condition=models.Q(is_suspense_bill=True) | models.Q(device__isnull=False, customer__isnull=False),
+                name="order_device_customer_unless_suspense",
+            ),
+            # a suspense bill always has a device of none
+            models.CheckConstraint(
+                condition=models.Q(is_suspense_bill=False) | models.Q(device__isnull=True),
+                name="order_suspense_bill_no_device",
             ),
         ]
         indexes = [
@@ -625,7 +641,9 @@ class Invoice(TimeStampedModel):
     order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="invoice")
     company = models.ForeignKey("company.Company", on_delete=models.PROTECT, related_name="invoices")
     branch = models.ForeignKey("company.Branch", on_delete=models.PROTECT, related_name="invoices")
-    device = models.ForeignKey("devices.Device", on_delete=models.PROTECT, related_name="invoices")  # settling tablet
+    # The settling tablet; empty only on a suspense bill (Order.is_suspense_bill, copied).
+    device = models.ForeignKey("devices.Device", null=True, blank=True, on_delete=models.PROTECT, related_name="invoices")
+    is_suspense_bill = models.BooleanField(default=False)
     issued_by = models.ForeignKey("core.User", on_delete=models.PROTECT, related_name="+")
 
     invoice_no = models.CharField(max_length=30)               # = the order's order_no
@@ -699,6 +717,11 @@ class Invoice(TimeStampedModel):
                 condition=models.Q(voided_at__isnull=True, voided_by__isnull=True, void_reason="")
                 | (models.Q(voided_at__isnull=False, voided_by__isnull=False) & ~models.Q(void_reason="")),
                 name="invoice_void_fields_together",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_suspense_bill=True, device__isnull=True)
+                | models.Q(is_suspense_bill=False, device__isnull=False),
+                name="invoice_device_unless_suspense",
             ),
         ]
         indexes = [models.Index(fields=["branch", "issued_at"])]
@@ -1177,6 +1200,9 @@ class SuspenseEntry(TimeStampedModel):
     cancelled_by = models.ForeignKey("core.User", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     cancelled_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.TextField(blank=True)
+    # The bill made from it, when "Add as a bill" was ticked (owner, 18 Dec 2026):
+    # an Excess entry with no suspected order, resolved by making that bill.
+    bill = models.OneToOneField(Order, null=True, blank=True, on_delete=models.PROTECT, related_name="suspense_entry")
 
     class Meta:
         db_table = "suspense_entry"
@@ -1193,6 +1219,10 @@ class SuspenseEntry(TimeStampedModel):
                            | ~models.Q(status="cancelled") & models.Q(cancelled_at__isnull=True)),
                 name="suspense_cancelled_consistent",
             ),
+            models.CheckConstraint(
+                condition=models.Q(bill__isnull=True) | models.Q(kind="excess", status="resolved"),
+                name="suspense_bill_only_excess_resolved",
+            ),
         ]
         indexes = [
             models.Index(fields=["company", "entry_date"], name="suspense_company_date"),
@@ -1206,3 +1236,18 @@ class SuspenseEntry(TimeStampedModel):
     def signed_amount(self):
         """Excess as +, Short as -."""
         return self.amount if self.kind == SuspenseKind.EXCESS else -self.amount
+
+
+class SuspenseBillCounter(models.Model):
+    """The last suspense bill number used at a branch (owner, 18 Dec 2026): bills
+    are SUS + the branch's bill prefix + this number, six digits. One per branch,
+    taken under select_for_update; never reset."""
+
+    branch = models.OneToOneField("company.Branch", primary_key=True, on_delete=models.PROTECT, related_name="+")
+    last_number = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = "suspense_bill_counter"
+
+    def __str__(self):
+        return f"{self.branch_id}: {self.last_number}"

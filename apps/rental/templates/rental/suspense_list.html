@@ -32,7 +32,7 @@ Suspense entries (apps/rental/suspense.py): a branch's collection came in short
 or in excess and the field team could not say against which order. Admins
 resolve them by hand; Resolved is a label only. Never deleted -- cancelled.
 {% endcomment %}
-<div class="scr" data-suspense data-orders-url="{{ orders_url }}" data-today="{{ today|date:'d M Y' }}">
+<div class="scr" data-suspense data-orders-url="{{ orders_url }}" data-bill-info-url="{{ bill_info_url }}" data-customer-url="{{ customer_url }}" data-today="{{ today|date:'d M Y' }}">
 
   <div class="scr-head">
     <div>

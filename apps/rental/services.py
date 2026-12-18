@@ -359,7 +359,8 @@ def lock_order(order_id, branch):
     ends -- so two tablets acting on one order take turns. Every change after
     booking goes through it. An order the server has not got yet is
     order_not_synced (retry: the booking is still in the tablet's queue)."""
-    order = Order.objects.select_for_update().filter(pk=order_id, branch=branch).first()
+    # a suspense bill is the web's, never a tablet's to change (owner, 18 Dec 2026)
+    order = Order.objects.select_for_update().filter(pk=order_id, branch=branch, is_suspense_bill=False).first()
     if order is None:
         raise OrderRefused("order_not_synced")
     return order
@@ -369,7 +370,7 @@ def order_at_station(branch, *, sync_id=None, order_no=None):
     """One order at `branch`, by its sync_id or its order number -- any
     tablet at the order's station may read it (design 5, decision 3). An
     order elsewhere is unknown_order, the same as one that does not exist."""
-    orders = Order.objects.filter(branch=branch)
+    orders = Order.objects.filter(branch=branch, is_suspense_bill=False)     # not in the operator app
     order = (orders.filter(pk=sync_id) if sync_id else orders.filter(order_no=order_no)).first()
     if order is None:
         raise OrderRefused("unknown_order")
@@ -401,7 +402,7 @@ def station_changes(branch, since=None, *, now=None):
     from core.timezones import zone_for
 
     now = now or timezone.now()
-    orders = Order.objects.filter(branch=branch)
+    orders = Order.objects.filter(branch=branch, is_suspense_bill=False)     # not in the operator app
     if since is None:
         zone = zone_for(branch.company)
         start = datetime.datetime.combine(business_date_for(branch.company, now), datetime.time.min, tzinfo=zone)
@@ -435,7 +436,8 @@ RECENT_STATION_INVOICES = 30     # the station's newest (invoices/recent; client
 
 
 def _invoices():
-    return Invoice.objects.select_related("order", "issued_by").prefetch_related("items__order_item")
+    """The operator app's invoices -- a suspense bill (web-made) is not among them."""
+    return Invoice.objects.filter(is_suspense_bill=False).select_related("order", "issued_by").prefetch_related("items__order_item")
 
 
 def recent_invoices(branch, limit=RECENT_STATION_INVOICES):
@@ -1225,7 +1227,7 @@ def issue_invoice(order, billed_items, session, *, at, discount_source="", star_
     company, branch = order.company, order.branch
     invoice = Invoice.objects.create(
         id=uuid7(), order=order, company=company, branch=branch, device=session.device, issued_by=session.user,
-        invoice_no=order.order_no, issued_at=at,
+        is_suspense_bill=order.is_suspense_bill, invoice_no=order.order_no, issued_at=at,
         company_name=company.name, company_trn=company.income_tax_number or "", branch_name=branch.name,
         customer_name=order.customer_name, customer_mobile=order.customer_mobile,
         subtotal=order.subtotal, discount_percentage=order.discount_percentage,
