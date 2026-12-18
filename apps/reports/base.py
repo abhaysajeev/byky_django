@@ -101,6 +101,9 @@ def total_of(rows, columns):
             continue
         values = [r.cells.get(column.key) for r in rows if r.kind == DATA]
         values = [v for v in values if v is not None]
+        if any(isinstance(v, str) for v in values):     # N.A cells (a vehicle filter's payments)
+            out[column.key] = values[0]
+            continue
         out[column.key] = sum(values, ZERO if column.kind == MONEY else 0)
     return out
 

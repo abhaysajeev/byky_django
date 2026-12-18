@@ -4,11 +4,15 @@ on Rent Summary the cashier and the tablet -- plus Clear's business-day
 defaults. On the settled 231 of test_money_reports (100.000 cash + 10.000
 card), with 232 running and 233 cancelled beside it for Consolidated."""
 
+from decimal import Decimal
+
 import pytest
 
 from apps.company.models import PaymentMode
 from apps.fleet.models import Vehicle
+from apps.rental import credit_notes
 from apps.rental.models import DiscountSource, Invoice
+from apps.reports.common import Share
 from apps.reports.tests import test_money_reports as money
 from apps.reports.tests.helpers import data, web
 from core.models import User
@@ -51,13 +55,57 @@ def test_rent_summary_by_cashier_and_device(web, settled):
     assert orders(data(web, "rent-summary", customer="nobody", order_no="999")) == 1
 
 
-def test_rent_summary_by_vehicle_keeps_the_whole_bill(web, world, shop, settled):
-    """A bill with a vehicle of that type is kept, with its whole amounts."""
-    whole = data(web, "rent-summary")
+# -- A vehicle filter's share of each bill (owner, 17 Dec 2026) ----------------------
+# The settled 231: MO 41 fare 60.000 and DC 02 fare 50.000 (110.000), net 110.000
+# with 5.240 VAT inside, 100.000 cash + 10.000 card.
+
+
+@pytest.mark.parametrize("amount", ["10.000", "5.240", "0.001", "-0.250", "0.000", "1234.567"])
+def test_a_share_split_adds_back_to_the_amount_to_the_fils(amount):
+    weights, amount = [Decimal("60"), Decimal("40"), Decimal("7")], Decimal(amount)
+    parts = [Share(weights, [i == n for i in range(3)], 3).of(amount) for n in range(3)]
+    assert sum(parts) == amount
+    assert Share(weights, [True, True, True], 3).of(amount) == amount
+
+
+def test_a_share_with_no_fare_splits_equally_and_no_match_is_zero():
+    assert Share([Decimal(0), Decimal(0)], [True, False], 3).of(Decimal("10.000")) == Decimal("5.000")
+    assert Share([Decimal(60)], [False], 3).of(Decimal("10.000")) == Decimal("0.000")
+    assert Share([], [], 3).of(Decimal("10.000")) == Decimal("0.000")
+
+
+def test_rent_summary_by_vehicle_shows_its_share_and_no_payment_modes(web, world, shop, settled):
     Vehicle.objects.filter(pk=shop["dc02"].pk).update(vehicle_type=world["berg"])
+
     picked = data(web, "rent-summary", vehicle_type=world["berg"].pk)
-    assert orders(picked) == 1 and picked["rows"] == whole["rows"]      # whole-bill amounts
+
+    assert orders(picked) == 1
+    [row] = [r["cells"] for r in picked["rows"] if r["kind"] == "data"]
+    assert (row["net"], row["credit"], row["actual"]) == ("50.000", "0.000", "50.000")       # 50 of 110
+    assert {row[k] for k in ("pay_cash", "pay_card", "pay_tap", "pay_upi")} == {"N.A"}
+    grand = picked["rows"][-1]["cells"]
+    assert (grand["net"], grand["pay_cash"]) == ("50.000", "N.A")
+    assert "pay_other" not in [c["key"] for c in picked["columns"]]
+    assert picked["note"] == ""
     assert orders(data(web, "rent-summary", category=world["berg"].category_id)) == 1
+
+
+def test_each_vehicles_share_adds_back_to_the_whole_bill(web, world, shop, settled):
+    credit_notes.issue_directly(User.objects.get(username="opr001"), Invoice.objects.get().pk,
+                                [world["company"].pk], "20")
+    Vehicle.objects.filter(pk=shop["dc02"].pk).update(vehicle_type=world["berg"])
+    mo41 = Vehicle.objects.get(vehicle_code="MO 41").vehicle_type_id
+    assert mo41 != world["berg"].pk
+
+    def row(**filters):
+        [r] = [r["cells"] for r in data(web, "rent-summary", **filters)["rows"] if r["kind"] == "data"]
+        return r
+
+    dc, mo, whole = row(vehicle_type=world["berg"].pk), row(vehicle_type=mo41), row()
+    assert (dc["credit"], mo["credit"]) == ("9.091", "10.909")              # 20 by 50 : 60, to the fils
+    for key in ("net", "credit", "actual"):
+        assert Decimal(dc[key]) + Decimal(mo[key]) == Decimal(whole[key]), key
+    assert whole["pay_cash"] == "100.000"                                    # no filter: as before
 
 
 def test_an_unknown_discount_type_is_all(web, settled):
@@ -84,6 +132,25 @@ def test_consolidated_by_vehicle_type(web, world, shop, mixed):
     Vehicle.objects.filter(pk=shop["dc02"].pk).update(vehicle_type=world["berg"])
     assert orders(data(web, "consolidated", vehicle_type=world["berg"].pk)) == 1      # only 231 had DC 02
     assert orders(data(web, "consolidated", category=world["berg"].category_id)) >= 1
+
+
+def test_consolidated_by_vehicle_type_shows_its_share_of_the_settled_bill(web, world, shop, mixed):
+    Vehicle.objects.filter(pk=shop["dc02"].pk).update(vehicle_type=world["berg"])
+    mo41 = Vehicle.objects.get(vehicle_code="MO 41").vehicle_type_id
+
+    def money_cells(**filters):
+        rows = [r["cells"] for r in data(web, "consolidated", **filters)["rows"] if r["kind"] == "data"]
+        return {k: sum(Decimal(r[k]) for r in rows) for k in ("bill", "tax", "net", "actual")}, rows
+
+    dc, dc_rows = money_cells(vehicle_type=world["berg"].pk)
+    mo, _ = money_cells(vehicle_type=mo41)
+    whole, whole_rows = money_cells()
+
+    assert (dc["net"], dc["tax"], dc["bill"]) == (Decimal("50.000"), Decimal("2.382"), Decimal("47.618"))
+    for key in dc:
+        assert dc[key] + mo[key] == whole[key], key
+    assert {r["pay_cash"] for r in dc_rows} == {"N.A"}
+    assert "N.A" not in {r["pay_cash"] for r in whole_rows}
 
 
 def test_the_filters_in_each_bar(web, settled):
