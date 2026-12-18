@@ -73,6 +73,7 @@
           if (mine !== request) return;          // a newer branch/date won
           multi.dataset.emptyText = 'No orders at this branch on that day.';
           window.BykyMulti.setOptions(multi, (body && body.orders) || [], keep);
+          if (drawer.__susSyncBill) drawer.__susSyncBill();
         })
         .catch(function () {
           if (mine !== request) return;
@@ -81,9 +82,173 @@
         });
     }
 
+    /* ── "Add as a bill" (owner, 18 Dec 2026) ─────────────────────────
+       Only for Excess with no suspected orders. Ticked, the Bill section
+       shows below: next number, the branch's vehicles and payment modes,
+       a phone lookup (an existing customer's name is used, read-only),
+       and the VAT inside the amount. */
+    var kind = field('kind');
+    var amount = field('amount');
+    var addBill = field('add_bill');
+    var billSection = addBill && drawer.querySelector('[data-section-label="Bill"]');
+    var info = null;
+    var infoRequest = 0;
+    var customerRequest = 0;
+    var customerTimer = null;
+
+    function billTab() {
+      return [].filter.call(drawer.querySelectorAll('.byky-jump'), function (b) {
+        return b.textContent === 'Bill';
+      })[0];
+    }
+    function setValue(el, value) {
+      if (!el) return;
+      el.value = value == null ? '' : value;
+      if (el.classList.contains('byky-select')) el.classList.toggle('has-value', !!el.value);
+    }
+    function fillSelect(el, options, chosen) {
+      if (!el) return;
+      var keep = chosen != null ? String(chosen) : el.value;
+      el.innerHTML = '';
+      var blank = document.createElement('option');
+      blank.value = '';
+      blank.textContent = 'Select';
+      el.appendChild(blank);
+      options.forEach(function (o) {
+        var opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = o.name;
+        el.appendChild(opt);
+      });
+      setValue(el, options.some(function (o) { return String(o.id) === keep; }) ? keep : '');
+    }
+    function showTotals() {
+      var places = info ? info.places : 2;
+      var amt = parseFloat(amount && amount.value);
+      var pct = info ? parseFloat(info.tax_percentage) : NaN;
+      var ok = !isNaN(amt) && amt > 0;
+      setValue(field('bill_show_amount'), ok ? amt.toFixed(places) : '');
+      setValue(field('bill_show_vat_pct'), isNaN(pct) ? '' : pct.toFixed(2));
+      setValue(field('bill_show_vat'), ok && !isNaN(pct) ? (amt * pct / (100 + pct)).toFixed(places) : '');
+      setValue(field('bill_show_net'), ok ? amt.toFixed(places) : '');
+    }
+    function loadBillInfo() {
+      if (!addBill || !root.dataset.billInfoUrl) return;
+      var mine = ++infoRequest;
+      if (!branch.value) {
+        info = null;
+        setValue(field('bill_no'), '');
+        fillSelect(field('bill_vehicle'), []);
+        fillSelect(field('bill_payment_mode'), []);
+        showTotals();
+        return;
+      }
+      fetch(root.dataset.billInfoUrl + '?branch=' + encodeURIComponent(branch.value),
+        { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.json(); })
+        .then(function (body) {
+          if (mine !== infoRequest || !body || !body.ok) return;
+          info = body;
+          setValue(field('bill_no'), body.bill_no);
+          fillSelect(field('bill_vehicle'), body.vehicles || []);
+          var mode = field('bill_payment_mode');
+          fillSelect(mode, body.payment_modes || [], mode && mode.value ? null : body.default_payment_mode);
+          showTotals();
+        })
+        .catch(function () { /* the save still checks everything */ });
+    }
+    function customerNote() {
+      var name = field('bill_customer_name');
+      var holder = name && name.closest('.byky-field');
+      if (!holder) return null;
+      var note = holder.querySelector('[data-sus-customer-note]');
+      if (!note) {
+        note = document.createElement('div');
+        note.className = 'byky-help';
+        note.setAttribute('data-sus-customer-note', '');
+        holder.appendChild(note);
+      }
+      return note;
+    }
+    function showCustomer(customer) {
+      var name = field('bill_customer_name');
+      var note = customerNote();
+      if (!name || !note) return;
+      if (customer) {
+        name.value = customer.name;
+        name.readOnly = true;
+        note.textContent = 'Customer already exists — this bill will use ' + customer.name +
+          ' (' + customer.code + ').' + (customer.is_blocked ? ' This customer is blocked.' : '');
+        note.classList.toggle('text-danger', !!customer.is_blocked);
+        name.dataset.fromCustomer = 'true';
+      } else {
+        if (name.dataset.fromCustomer) name.value = '';
+        delete name.dataset.fromCustomer;
+        name.readOnly = false;
+        note.textContent = '';
+        note.classList.remove('text-danger');
+      }
+    }
+    function lookupCustomer() {
+      var dial = field('bill_dial_code');
+      var phone = field('bill_phone');
+      var mine = ++customerRequest;
+      if (!root.dataset.customerUrl || !branch.value || !dial || !dial.value || !phone || !phone.value.trim()) {
+        showCustomer(null);
+        return;
+      }
+      fetch(root.dataset.customerUrl + '?branch=' + encodeURIComponent(branch.value) +
+        '&dial=' + encodeURIComponent(dial.value) + '&phone=' + encodeURIComponent(phone.value),
+        { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.json(); })
+        .then(function (body) { if (mine === customerRequest) showCustomer(body && body.customer); })
+        .catch(function () { /* the save looks the phone up again */ });
+    }
+    function syncBill() {
+      if (!addBill) return;
+      var picked = multi && window.BykyMulti ? window.BykyMulti.values(multi).length : 0;
+      var allowed = kind && kind.value === 'excess' && !picked;
+      addBill.disabled = !allowed;
+      var row = addBill.closest('.byky-field');
+      if (row) row.classList.toggle('is-disabled', !allowed);
+      if (!allowed && addBill.checked) {
+        addBill.checked = false;
+        addBill.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      var on = addBill.checked;
+      if (billSection) billSection.hidden = !on;
+      var tab = billTab();
+      if (tab) tab.hidden = !on;
+      if (on) showTotals();
+    }
+    if (addBill) {
+      addBill.addEventListener('change', syncBill);
+      if (kind) kind.addEventListener('change', syncBill);
+      if (multi) multi.addEventListener('change', syncBill);
+      if (amount) amount.addEventListener('input', showTotals);
+      if (branch) branch.addEventListener('change', function () { loadBillInfo(); lookupCustomer(); });
+      ['bill_dial_code', 'bill_phone'].forEach(function (name) {
+        var el = field(name);
+        if (!el) return;
+        el.addEventListener(name === 'bill_phone' ? 'input' : 'change', function () {
+          clearTimeout(customerTimer);
+          customerTimer = setTimeout(lookupCustomer, 350);
+        });
+      });
+    }
+
+    drawer.__susSyncBill = syncBill;
     var fill = drawer.__bykyFill;
     drawer.__bykyFill = function (mode, record) {
       fill(mode, record);
+      if (addBill) {
+        addBill.checked = false;
+        setValue(field('bill_dial_code'), '971');      // UAE by default; any code may be picked
+        showCustomer(null);
+        loadBillInfo();
+        syncBill();
+        setTimeout(syncBill, 0);                       // after the picker reloads
+      }
       if (mode !== 'edit') {
         if (date && !date.value && root.dataset.today) {
           if (date._flatpickr) date._flatpickr.setDate(root.dataset.today, false, 'd M Y');

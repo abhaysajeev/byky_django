@@ -53,6 +53,9 @@ def _count(queryset):
 
 
 def device_name(device):
+    """A tablet's name; no tablet = a suspense bill, made on the web (owner, 18 Dec 2026)."""
+    if device is None:
+        return "Web (suspense)"
     return device.name or str(device)
 
 
