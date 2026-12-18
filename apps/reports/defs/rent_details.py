@@ -10,8 +10,9 @@ Rules agreed with the owner (29 Oct 2026):
   discount, or a complimentary bill), Discount Card, Card Type and Card Grade
   are order columns, not vehicle ones.
 - With a category, vehicle type or vehicle number filter, an order is listed
-  when any of its lines matches and only the matching lines are shown; the
-  order's amounts stay the whole bill, counted once in the TOTAL.
+  when any of its lines matches and only the matching lines are shown. Its
+  amounts are the matching vehicles' share of the bill, by fare, and its
+  payments by mode show N.A (owner, 17 Dec 2026; common.fare_shares).
 - A line's Initial and Total Fare are shown for billed lines only (out now, or
   back); a replaced, removed or cancelled line is not billed and shows a dash,
   so the fares add up to the order's Initial Order Amount.
@@ -94,13 +95,44 @@ def _part(field, source):
     return Coalesce(f"invoice__{field}", Case(When(invoice__discount_source=source,
                                                    then=F("invoice__discount_amount"))), output_field=_DEC)
 _DEC = DecimalField(max_digits=13, decimal_places=3)
-VEHICLE_NOTE = "Vehicle columns show the matching vehicles only; amounts are whole orders."
 
 
 def _sum(queryset, field):
     """A per-order sum as a subquery, 0 when there is nothing."""
     return Coalesce(Subquery(queryset.values("order").annotate(s=Sum(field)).values("s")[:1]),
                     ZERO, output_field=_DEC)
+
+
+_MONEY_KEYS = ("initial", "collected", "balance", "rounding", "tax", "net", "credit", "actual", "supervisor",
+               "card_discount", "bill")
+
+
+def _money(order, invoice, credit, share, initial):
+    """An order's money cells: the whole bill, or with `share` (a vehicle
+    filter, owner 17 Dec 2026) the matching vehicles' part of each amount,
+    by fare. A cancelled order's money is blank (apps/rental/counted.py)."""
+    settled = order.status == OrderStatus.COMPLETED and invoice is not None
+    live = counts(order)
+    cut = share.of if share is not None else (lambda amount: amount)
+    source = invoice.discount_source if settled else ""
+    net = cut(order.net_amount) if settled else None
+    tax = cut(order.tax_amount) if settled else None
+    collected = cut(order.paid_amount) if live else None
+    credit = cut(credit) if settled else None
+    return {
+        "initial": initial if live else None,
+        "collected": collected,
+        "balance": net - collected if live and settled else None,
+        "rounding": cut(order.rounding_adjustment) if settled else None,
+        "tax": tax,
+        "net": net,
+        "credit": credit,
+        "actual": net - credit if settled else None,
+        "supervisor": (cut(invoice.discount_amount if source == DiscountSource.COMPLIMENTARY
+                           else invoice.manager_part or ZERO) if settled else None),
+        "card_discount": cut(invoice.card_part or ZERO) if settled else None,
+        "bill": net - tax if settled else None,
+    }
 
 
 class RentDetails(Report):
@@ -185,7 +217,8 @@ class RentDetails(Report):
 
         lines = OrderItem.objects.filter(order__in=ids)
         shown_lines = lines.filter(common.vehicle_q(f)) if f.any_vehicle else lines
-        totals = self._totals(orders, ids, shown_lines)
+        totals = (self._split_totals(orders, shown_lines, ctx) if f.any_vehicle
+                  else self._totals(orders, ids, shown_lines))
         with_other = bool(totals["pay_other"])
         columns = self.columns(with_other)
 
@@ -206,13 +239,14 @@ class RentDetails(Report):
         paid = common.payments_by_order(page_ids)
         refs = common.references_by_order(page_ids)
         credited = common.credit_notes_by_order(page_ids)
-        rows = [self._row(o, ctx, paid[o.pk], refs.get(o.pk, ""), credited.get(o.pk) or ZERO) for o in chunk]
+        shares = common.fare_shares(page_ids, f, ctx.places) if f.any_vehicle else {}
+        rows = [self._row(o, ctx, paid[o.pk], refs.get(o.pk, ""), credited.get(o.pk) or ZERO, shares.get(o.pk))
+                for o in chunk]
         if rows and stop == size:
             rows.append(Row(totals, GRAND, label="TOTAL"))
         return Result(
             columns=columns, rows=rows, total=totals, count=size, page=page, pages=pages,
             first=start + 1 if stop > start else 0, last=stop, size=size,
-            note=VEHICLE_NOTE if f.any_vehicle else "",
             # Owner, 14 Dec 2026: Net after credit notes in place of Vehicles.
             kpis=[Kpi("Orders", size, COUNT), Kpi("Net amount", totals["net"]),
                   Kpi("Net after credit notes", totals["actual"]), Kpi("Collected", totals["collected"]),
@@ -220,14 +254,16 @@ class RentDetails(Report):
                   Kpi("Balance to pay", totals["balance"]), Kpi("Credit notes", totals["credit"])],
         )
 
-    def _row(self, order, ctx, paid, refs, credit):
+    def _row(self, order, ctx, paid, refs, credit, share=None):
+        """One order's block. `share`: a vehicle filter's Share of this order --
+        its amounts are then the matching vehicles' part, payments N.A."""
         invoice = getattr(order, "invoice", None)
         settled = order.status == OrderStatus.COMPLETED and invoice is not None
-        # a cancelled order is listed (this report lists bookings) but its money
-        # counts nowhere: its money cells are blank (apps/rental/counted.py)
-        live = counts(order)
         source = invoice.discount_source if settled else ""
         claim = order.discount_claim if source in _CARD else None
+        initial = order.initial
+        if share is not None:
+            initial = sum((i.base_fare or ZERO for i in order.shown if i.status in common.BILLING), ZERO)
         cells = {
             "branch": order.branch.name,
             "order_no": order.order_no,
@@ -237,24 +273,14 @@ class RentDetails(Report):
             "close_by": common.person(invoice.issued_by) if settled else None,
             "customer": order.customer_name,
             "phone": order.customer_mobile,
-            "initial": order.initial if live else None,
-            "collected": order.paid_amount if live else None,
-            "balance": order.net_amount - order.paid_amount if live and settled else None,
-            "rounding": order.rounding_adjustment if settled else None,
             "tax_pct": order.tax_percentage if settled else None,
-            "tax": order.tax_amount if settled else None,
-            "net": order.net_amount if settled else None,
-            "credit": credit if settled else None,
-            "actual": order.net_amount - credit if settled else None,
-            **common.pay_cells(paid),
+            **_money(order, invoice, credit, share, initial),
+            **(common.pay_na() if share is not None else common.pay_cells(paid)),
             "refs": refs or None,
-            "supervisor": ((invoice.discount_amount if source == DiscountSource.COMPLIMENTARY
-                            else invoice.manager_part or ZERO) if settled else None),
-            "card_discount": (invoice.card_part or ZERO) if settled else None,
             "card_type": claim.card_type.name if claim else None,
             "card_grade": claim.card_grade.name if claim else None,
-            "bill": order.net_amount - order.tax_amount if settled else None,
         }
+        live = counts(order)
         lines = []
         for item in order.shown:
             billed = item.status in common.BILLING and live
@@ -268,6 +294,27 @@ class RentDetails(Report):
                 "total_fare": item.total_amount if billed else None,
             })
         return Row(cells, lines=lines)
+
+    def _split_totals(self, orders, shown_lines, ctx):
+        """The TOTAL under a vehicle filter: the sum of every listed order's
+        split cells, built the way each row is -- so it equals the rows."""
+        listed = list(orders.select_related("invoice").prefetch_related(Prefetch(
+            "items", to_attr="shown", queryset=OrderItem.objects.filter(common.vehicle_q(ctx.f)))))
+        ids = [o.pk for o in listed]
+        shares = common.fare_shares(ids, ctx.f, ctx.places)
+        credited = common.credit_notes_by_order(ids)
+        out = dict.fromkeys(_MONEY_KEYS, ZERO)
+        for order in listed:
+            initial = sum((i.base_fare or ZERO for i in order.shown if i.status in common.BILLING), ZERO)
+            cells = _money(order, getattr(order, "invoice", None), credited.get(order.pk) or ZERO,
+                           shares[order.pk], initial)
+            for key in _MONEY_KEYS:
+                out[key] += cells[key] or ZERO
+        fares = counted(shown_lines.filter(status__in=common.BILLING)).aggregate(
+            initial_fare=Coalesce(Sum("base_fare"), ZERO, output_field=_DEC),
+            total_fare=Coalesce(Sum("total_amount"), ZERO, output_field=_DEC))
+        return {**out, **common.pay_na(), "pay_other": ZERO, **fares,
+                "_vehicles": shown_lines.aggregate(n=Count("pk"))["n"]}
 
     def _totals(self, orders, ids, shown_lines):
         """Every order the filters find, each counted once; the line columns over
