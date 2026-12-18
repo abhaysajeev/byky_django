@@ -406,6 +406,12 @@ def _event_summary(event):
     detail, action = event.detail or {}, event.action
     vehicle = event.item.vehicle.vehicle_name if event.item_id else ""
     new_vehicle = event.new_item.vehicle.vehicle_name if event.new_item_id else ""
+    if "suspense_entry" in detail:          # a suspense bill's BOOK / SETTLE (apps/rental/suspense.py)
+        order = event.order
+        if action == OrderAction.BOOK:
+            return f"Suspense bill · AED {order.net_amount}"
+        if action == OrderAction.SETTLE:
+            return f"Settled · Net AED {order.net_amount}"
     if action == OrderAction.BOOK:
         return f"{detail.get('items', 0)} vehicle(s) · advance AED {detail.get('advance', '0.00')}"
     if action == OrderAction.ADD:
@@ -675,7 +681,9 @@ def _receipt(invoice, zone):
         "tax_percentage": invoice.tax_percentage, "tax_amount": invoice.tax_amount,
         "rounding": invoice.rounding_adjustment, "net_amount": invoice.net_amount,
         "customer": invoice.customer_name or "—", "mobile": invoice.customer_mobile or "—",
-        "id_type": customer.get_id_type_display() if customer.id_type else "—", "id_no": customer.id_no or "—",
+        # A suspense bill for a new phone has no customer record (apps/rental/suspense.py).
+        "id_type": customer.get_id_type_display() if customer and customer.id_type else "—",
+        "id_no": (customer.id_no if customer else "") or "—",
         "star_rating": invoice.star_rating, "rating_remarks": invoice.rating_remarks,
         "balance": invoice.net_amount - order.paid_amount, "time": _hhmm(run),
         "payments": invoice.payments,
@@ -1454,14 +1462,15 @@ def _suspense_drawer_lists(user):
         "save_url_suspense": reverse("rental-suspense-save"),
         "orders_url": reverse("rental-suspense-orders"),
         "bill_info_url": reverse("rental-suspense-bill-info"),
+        "bill_preview_url": reverse("rental-suspense-bill-preview"),
         "customer_url": reverse("rental-suspense-customer"),
     }
 
 
 class SuspenseListView(RentalScreenView):
     """Collection differences the field team could not put against an order,
-    as a list or as cards (the toggle is per browser). Filters by date range,
-    branch, type and status; Open by default."""
+    as a list. Status tabs (Open by default) and filters by date range, branch
+    and type."""
 
     template_name = "rental/suspense_list.html"
     page_code = "rental.suspense"
@@ -1475,8 +1484,8 @@ class SuspenseListView(RentalScreenView):
         entries = (scoping.suspense_for(user)
                    .select_related("branch", "company", "created_by").prefetch_related("suspected_orders"))
         status = params.get("status", SuspenseStatus.OPEN)
-        if status in SuspenseStatus.values:
-            entries = entries.filter(status=status)
+        if status not in SuspenseStatus.values:
+            status = "all"
         if params.get("kind") in SuspenseKind.values:
             entries = entries.filter(kind=params["kind"])
         if (params.get("branch") or "").isdigit():
@@ -1490,17 +1499,30 @@ class SuspenseListView(RentalScreenView):
         if text:
             entries = entries.filter(Q(remarks__icontains=text)
                                      | Q(suspected_orders__order_no__icontains=text)).distinct()
+        # Status tabs, like the Requests page (user, 18 Dec 2026): each counts
+        # what the other filters leave.
+        by_status = dict(entries.order_by().values_list("status").annotate(n=Count("pk", distinct=True)))
+        tabs = [{"value": value, "label": label, "count": by_status.get(value, 0)}
+                for value, label in SuspenseStatus.choices]
+        tabs.append({"value": "all", "label": "All", "count": sum(by_status.values())})
+        if status != "all":
+            entries = entries.filter(status=status)
         page = Paginator(entries.order_by("-entry_date", "-created_on"), SUSPENSE_PER_PAGE).get_page(
             params.get("page"))
         query = params.copy()
         query.pop("page", None)
+        query["status"] = status
+        filters = params.copy()
+        for key in ("page", "status"):
+            filters.pop(key, None)
         context.update(_suspense_drawer_lists(user))
         context.update({
             "rows": [_suspense_row(entry, zone) for entry in page.object_list],
             "page": page, "query": query.urlencode(), "params": params, "status": status,
-            "statuses": SuspenseStatus.choices, "kinds": SuspenseKind.choices,
+            "status_label": "" if status == "all" else dict(SuspenseStatus.choices)[status],
+            "tabs": tabs, "filter_query": filters.urlencode(), "kinds": SuspenseKind.choices,
             "branches": context["suspense_branches_list"],
-            "filtered": any(params.get(k) for k in ("q", "branch", "kind", "from", "to")) or "status" in params,
+            "filtered": any(params.get(k) for k in ("q", "branch", "kind", "from", "to")),
             "today": suspense.today_for(company) if company else timezone.localdate(),
         })
         return context

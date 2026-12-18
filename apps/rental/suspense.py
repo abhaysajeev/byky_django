@@ -49,7 +49,7 @@ from apps.rental.models import (
 from apps.rental.scoping import orders_for
 from core import money
 from core.ids import uuid7
-from core.timezones import business_day_of, business_window, zone_for
+from core.timezones import business_day_of, business_window, day_start_for, zone_for
 
 
 class SuspenseInvalid(Exception):
@@ -69,7 +69,8 @@ def orders_for_day(user, branch, day):
     """The branch's orders booked on business day `day`, newest first, with
     their display status -- the Suspected orders picker."""
     start, end = business_window(branch.company, day, day)
-    orders = (orders_for(user).filter(branch=branch, booked_at__gte=start, booked_at__lt=end)
+    orders = (orders_for(user).filter(branch=branch, booked_at__gte=start, booked_at__lt=end,
+                                      is_suspense_bill=False)
               .order_by("-booked_at"))
     return order_status.with_display_status(orders)
 
@@ -216,6 +217,23 @@ def customer_for_phone(company, number):
     return Customer.objects.filter(company=company, mobile_full=number).first() if number else None
 
 
+def _bill_moment(text, day, day_start, zone):
+    """A bill time on the entry's business day `day` (user, 18 Dec 2026: the
+    drawer takes the time only; the date is the entry's own). "HH:MM", as the
+    time picker sends it; a time before the company's day start is the next
+    calendar morning, still the same business day. The older "d M Y, H:M" / ISO
+    shapes are still read (_parse_local). None if neither."""
+    text = str(text or "").strip()
+    for shape in ("%H:%M", "%H:%M:%S"):
+        try:
+            clock = datetime.datetime.strptime(text, shape).time()
+        except ValueError:
+            continue
+        date = day + datetime.timedelta(days=1) if clock < day_start else day
+        return datetime.datetime.combine(date, clock, tzinfo=zone)
+    return _parse_local(text, zone)
+
+
 def _check_bill(data, branch, day, errors):
     """The bill's own fields (owner, 18 Dec 2026), checked; their values, or None."""
     company = branch.company
@@ -245,8 +263,10 @@ def _check_bill(data, branch, day, errors):
     if mode is None:
         errors.append({"field": "Payment mode", "message": "Choose the payment mode."})
 
-    start, end = _parse_local(data.get("bill_start"), zone), _parse_local(data.get("bill_end"), zone)
-    since, until = business_window(company, day, day)
+    day_start = day_start_for(company)
+    start = _bill_moment(data.get("bill_start"), day, day_start, zone)
+    end = _bill_moment(data.get("bill_end"), day, day_start, zone)
+    since, until = business_window(company, day, day, day_start)
     if start is None:
         errors.append({"field": "Start time", "message": "Enter the start time."})
     if end is None:
@@ -287,6 +307,26 @@ def _take_bill_no(branch):
     counter.last_number += 1
     counter.save(update_fields=["last_number"])
     return f"{bill_head(branch)}{counter.last_number:0{BILL_NUMBER_WIDTH}d}"
+
+
+def reopen_for_cancelled_bill(order, user, reason, now, zone):
+    """Cancel Invoice on a suspense bill (apps/rental/requests.py::cancel_settled)
+    puts its entry back to Open (user, 18 Dec 2026), so it can be corrected and
+    billed again under a new number, or resolved / cancelled as usual. The
+    cancelled SUS order and invoice stay as records; the entry only loses its
+    link, and its remarks say what happened. Runs inside the caller's
+    transaction."""
+    entry = SuspenseEntry.objects.select_for_update().filter(bill=order).first()
+    if entry is None:
+        return None
+    note = (f"Bill {order.order_no} cancelled on {timezone.localtime(now, zone):%d %b %Y %H:%M} "
+            f"by {user.display_name}: {reason}")
+    entry.remarks = f"{entry.remarks}\n{note}".strip()
+    entry.status, entry.bill = SuspenseStatus.OPEN, None
+    entry.resolved_by, entry.resolved_at, entry.resolution_remarks = None, None, ""
+    entry.modified_by = user
+    entry.save()
+    return entry
 
 
 def create_bill(user, entry, bill):

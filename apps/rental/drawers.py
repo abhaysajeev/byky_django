@@ -163,10 +163,12 @@ SUSPENSE = {
                  "width": 12, "show_if": "add_bill:yes"},
                 {"id": "bill_payment_mode", "label": "Payment Mode", "kind": "select", "required": True,
                  "width": 12, "show_if": "add_bill:yes", "options_from": "suspense_no_modes", "option_key": "name"},
-                {"id": "bill_start", "label": "Start Time", "kind": "datetime", "required": True,
+                # time only: the date is the entry's own Date (user, 18 Dec 2026)
+                {"id": "bill_start", "label": "Start Time", "kind": "time", "required": True,
                  "show_if": "add_bill:yes"},
-                {"id": "bill_end", "label": "Return Time", "kind": "datetime", "required": True,
-                 "show_if": "add_bill:yes"},
+                {"id": "bill_end", "label": "Return Time", "kind": "time", "required": True,
+                 "show_if": "add_bill:yes",
+                 "help": "On the entry's date. A time before the business day's start counts as the next morning."},
                 # shown, never posted to anything: the server works them out
                 {"id": "bill_show_amount", "label": "Amount", "kind": "text", "readonly": True,
                  "show_if": "add_bill:yes"},
