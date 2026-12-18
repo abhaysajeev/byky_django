@@ -16,8 +16,9 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 
+from apps.company import dial_codes
 from apps.company import writes as company_writes
-from apps.company.models import PaymentMode, State
+from apps.company.models import DialCode, PaymentMode, State
 from apps.company.scoping import branches_for, companies_for, payment_modes_for
 from apps.discount import scoping as card_scoping
 from apps.discount.models import CardDiscountClaim, ClaimStatus
@@ -45,6 +46,7 @@ from apps.rental.models import (
     PaymentKind,
     SuspenseKind,
     SuspenseStatus,
+    full_number,
 )
 from core import money
 from core.ordering import recent_first
@@ -53,6 +55,14 @@ from theme import drawers as theme_drawers
 from theme.views import ThemedTemplateView
 
 ACTIONS = ("create", "read", "update", "delete", "print", "approve")
+
+
+SUSPENSE_TABLET = "Web (suspense)"
+
+
+def tablet_label(bill):
+    """The tablet that made an order or invoice -- a suspense bill was made on the web."""
+    return bill.device.device_registration_id if bill.device_id else SUSPENSE_TABLET
 
 
 class RentalScreenView(PagePermissionMixin, ThemedTemplateView):
@@ -358,7 +368,7 @@ def _order_row(order):
     return {
         "order_no": order.order_no, "transaction_no": order.transaction_no, "booked_at": order.booked_at,
         "customer": order.customer_name, "mobile": order.customer_mobile,
-        "station": order.branch.name, "tablet": order.device.device_registration_id,
+        "station": order.branch.name, "tablet": tablet_label(order),
         **_status(order.display_status), "is_direct": order.is_direct_bill,
         "detail_url": reverse("rental-order-detail", args=[order.pk]),
     }
@@ -396,6 +406,12 @@ def _event_summary(event):
     detail, action = event.detail or {}, event.action
     vehicle = event.item.vehicle.vehicle_name if event.item_id else ""
     new_vehicle = event.new_item.vehicle.vehicle_name if event.new_item_id else ""
+    if "suspense_entry" in detail:          # a suspense bill's BOOK / SETTLE (apps/rental/suspense.py)
+        order = event.order
+        if action == OrderAction.BOOK:
+            return f"Suspense bill · AED {order.net_amount}"
+        if action == OrderAction.SETTLE:
+            return f"Settled · Net AED {order.net_amount}"
     if action == OrderAction.BOOK:
         return f"{detail.get('items', 0)} vehicle(s) · advance AED {detail.get('advance', '0.00')}"
     if action == OrderAction.ADD:
@@ -443,7 +459,7 @@ class OrderDetailView(RentalScreenView):
             "booked_at": local(order.booked_at), "start_time": local(order.start_time),
             "completed_at": local(order.completed_at), "cancelled_at": local(order.cancelled_at),
             "operator": order.created_by.display_name if order.created_by_id else "",
-            "tablet": order.device.device_registration_id,
+            "tablet": tablet_label(order),
             "discount_card": f"{claim.card_type.name} · {claim.card_grade.name}" if claim else "",
             "items": [
                 {
@@ -665,11 +681,13 @@ def _receipt(invoice, zone):
         "tax_percentage": invoice.tax_percentage, "tax_amount": invoice.tax_amount,
         "rounding": invoice.rounding_adjustment, "net_amount": invoice.net_amount,
         "customer": invoice.customer_name or "—", "mobile": invoice.customer_mobile or "—",
-        "id_type": customer.get_id_type_display() if customer.id_type else "—", "id_no": customer.id_no or "—",
+        # A suspense bill for a new phone has no customer record (apps/rental/suspense.py).
+        "id_type": customer.get_id_type_display() if customer and customer.id_type else "—",
+        "id_no": (customer.id_no if customer else "") or "—",
         "star_rating": invoice.star_rating, "rating_remarks": invoice.rating_remarks,
         "balance": invoice.net_amount - order.paid_amount, "time": _hhmm(run),
         "payments": invoice.payments,
-        "order_no": order.order_no, "tablet": invoice.device.device_registration_id,
+        "order_no": order.order_no, "tablet": tablet_label(invoice),
         "receipt_url": reverse("rental-invoice-receipt", args=[invoice.pk]),
         "credit_note": credit_note_link(order),
     }
@@ -716,7 +734,7 @@ class InvoiceListView(RentalScreenView):
                 {
                     "invoice_no": invoice.invoice_no, "issued_at": invoice.issued_at.astimezone(zone),
                     "customer": invoice.customer_name, "mobile": invoice.customer_mobile,
-                    "station": invoice.branch_name, "tablet": invoice.device.device_registration_id,
+                    "station": invoice.branch_name, "tablet": tablet_label(invoice),
                     "issued_by": invoice.issued_by.display_name,
                     "net_amount": invoice.net_amount, "tax_amount": invoice.tax_amount,
                     # cancelled after settle: listed with a VOID tag, not printable
@@ -1437,15 +1455,22 @@ def _suspense_drawer_lists(user):
         "suspense_branches_list": list(branches.values("id", "name")),
         "suspense_kinds_list": [{"id": value, "name": label} for value, label in SuspenseKind.choices],
         "suspense_no_orders": [],
+        "suspense_no_vehicles": [],
+        "suspense_no_modes": [],
+        "suspense_dial_codes": [{"id": c["dial_code"], "name": f"{c['flag']} +{c['dial_code']} {c['country']}"}
+                                for c in dial_codes.picker_options(DialCode)],
         "save_url_suspense": reverse("rental-suspense-save"),
         "orders_url": reverse("rental-suspense-orders"),
+        "bill_info_url": reverse("rental-suspense-bill-info"),
+        "bill_preview_url": reverse("rental-suspense-bill-preview"),
+        "customer_url": reverse("rental-suspense-customer"),
     }
 
 
 class SuspenseListView(RentalScreenView):
     """Collection differences the field team could not put against an order,
-    as a list or as cards (the toggle is per browser). Filters by date range,
-    branch, type and status; Open by default."""
+    as a list. Status tabs (Open by default) and filters by date range, branch
+    and type."""
 
     template_name = "rental/suspense_list.html"
     page_code = "rental.suspense"
@@ -1459,8 +1484,8 @@ class SuspenseListView(RentalScreenView):
         entries = (scoping.suspense_for(user)
                    .select_related("branch", "company", "created_by").prefetch_related("suspected_orders"))
         status = params.get("status", SuspenseStatus.OPEN)
-        if status in SuspenseStatus.values:
-            entries = entries.filter(status=status)
+        if status not in SuspenseStatus.values:
+            status = "all"
         if params.get("kind") in SuspenseKind.values:
             entries = entries.filter(kind=params["kind"])
         if (params.get("branch") or "").isdigit():
@@ -1474,20 +1499,53 @@ class SuspenseListView(RentalScreenView):
         if text:
             entries = entries.filter(Q(remarks__icontains=text)
                                      | Q(suspected_orders__order_no__icontains=text)).distinct()
+        # Status tabs, like the Requests page (user, 18 Dec 2026): each counts
+        # what the other filters leave.
+        by_status = dict(entries.order_by().values_list("status").annotate(n=Count("pk", distinct=True)))
+        tabs = [{"value": value, "label": label, "count": by_status.get(value, 0)}
+                for value, label in SuspenseStatus.choices]
+        tabs.append({"value": "all", "label": "All", "count": sum(by_status.values())})
+        if status != "all":
+            entries = entries.filter(status=status)
         page = Paginator(entries.order_by("-entry_date", "-created_on"), SUSPENSE_PER_PAGE).get_page(
             params.get("page"))
         query = params.copy()
         query.pop("page", None)
+        query["status"] = status
+        filters = params.copy()
+        for key in ("page", "status"):
+            filters.pop(key, None)
         context.update(_suspense_drawer_lists(user))
         context.update({
             "rows": [_suspense_row(entry, zone) for entry in page.object_list],
             "page": page, "query": query.urlencode(), "params": params, "status": status,
-            "statuses": SuspenseStatus.choices, "kinds": SuspenseKind.choices,
+            "status_label": "" if status == "all" else dict(SuspenseStatus.choices)[status],
+            "tabs": tabs, "filter_query": filters.urlencode(), "kinds": SuspenseKind.choices,
             "branches": context["suspense_branches_list"],
-            "filtered": any(params.get(k) for k in ("q", "branch", "kind", "from", "to")) or "status" in params,
+            "filtered": any(params.get(k) for k in ("q", "branch", "kind", "from", "to")),
             "today": suspense.today_for(company) if company else timezone.localdate(),
         })
         return context
+
+
+def _suspense_bill(entry, zone):
+    """The bill made from the entry ("Add as a bill"), for its detail page."""
+    order = entry.bill
+    if order is None:
+        return None
+    item = order.items.select_related("vehicle").first()
+    payment = order.payments.select_related("mode").first()
+    invoice = getattr(order, "invoice", None)
+    void = invoice is not None and invoice.is_void
+    return {
+        "no": order.order_no, "url": reverse("rental-order-detail", args=[order.pk]),
+        "vehicle": f"{item.vehicle.identifier} · {item.vehicle.vehicle_name}" if item else "",
+        "customer": order.customer_name, "mobile": order.customer_mobile, "registered": order.customer_id is not None,
+        "start": timezone.localtime(order.start_time, zone),
+        "end": timezone.localtime(order.completed_at, zone) if order.completed_at else None,
+        "payment_mode": payment.mode.name if payment else "", "net": order.net_amount, "tax": order.tax_amount,
+        "void": void, "status_label": "Cancelled" if void else "Settled",
+    }
 
 
 class SuspenseDetailView(RentalScreenView):
@@ -1497,7 +1555,7 @@ class SuspenseDetailView(RentalScreenView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         entry = (scoping.suspense_for(self.request.user)
-                 .select_related("branch", "company", "created_by", "resolved_by", "cancelled_by")
+                 .select_related("branch", "company", "created_by", "resolved_by", "cancelled_by", "bill")
                  .prefetch_related("suspected_orders").filter(pk=kwargs["pk"]).first())
         if entry is None:
             raise Http404
@@ -1505,6 +1563,7 @@ class SuspenseDetailView(RentalScreenView):
         orders = order_status.with_display_status(entry.suspected_orders.all().order_by("booked_at"))
         context.update(_suspense_drawer_lists(self.request.user))
         context.update({
+            "bill": _suspense_bill(entry, zone),
             "entry": entry,
             "row": _suspense_row(entry, zone),
             "orders": [{
@@ -1521,6 +1580,42 @@ class SuspenseDetailView(RentalScreenView):
             "cancel_url": reverse("rental-suspense-cancel", args=[entry.pk]),
         })
         return context
+
+
+def _suspense_branch(request):
+    branch_id = request.GET.get("branch", "")
+    return (branches_for(request.user).filter(pk=int(branch_id), is_active=True).select_related("company").first()
+            if branch_id.isdigit() else None)
+
+
+class SuspenseBillInfo(PagePermissionMixin, View):
+    """GET ?branch= -> the drawer's Bill section for that branch: the next
+    suspense bill number, its vehicles, payment modes and VAT (owner, 18 Dec 2026)."""
+
+    page_code = "rental.suspense"
+
+    def get(self, request, *args, **kwargs):
+        branch = _suspense_branch(request)
+        if branch is None:
+            return JsonResponse({"ok": False})
+        return JsonResponse({"ok": True, **suspense.bill_info(branch)})
+
+
+class SuspenseCustomer(PagePermissionMixin, View):
+    """GET ?branch=&dial=&phone= -> this company's customer with that number,
+    if any: the bill then uses them (owner, 18 Dec 2026). Another company's
+    customer is never reported."""
+
+    page_code = "rental.suspense"
+
+    def get(self, request, *args, **kwargs):
+        branch = _suspense_branch(request)
+        number = full_number(request.GET.get("dial"), request.GET.get("phone"))
+        customer = suspense.customer_for_phone(branch.company, number) if branch is not None else None
+        if customer is None:
+            return JsonResponse({"ok": True, "customer": None})
+        return JsonResponse({"ok": True, "customer": {
+            "name": customer.full_name, "code": customer.customer_code, "is_blocked": customer.is_blocked}})
 
 
 class SuspenseOrders(PagePermissionMixin, View):

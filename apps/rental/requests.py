@@ -321,7 +321,8 @@ def _station_sources(branch, kind, device=None):
 
     sources = []
     if kind is None or kind in OrderRequestKind.values:
-        requests = OrderRequest.objects.filter(branch=branch)
+        # A suspense bill's Cancel Invoice record is web-only: never on a tablet.
+        requests = OrderRequest.objects.filter(branch=branch, order__is_suspense_bill=False)
         requests = requests.filter(kind=kind) if kind else requests
         sources.append(("request", requests.filter(device=device) if device else requests))
     if kind in (None, CREDIT_NOTE):
@@ -653,6 +654,10 @@ def cancel_settled(user, order_id, reason):
             notifications.notify(note, Action.REJECTED)
             station_sync.request_changed(note, Action.REJECTED)
         cancel_unused_for_order(order, now=now)
+        if order.is_suspense_bill:
+            from apps.rental import suspense  # it imports services, which this module imports
+
+            suspense.reopen_for_cancelled_bill(order, user, reason, now, zone_for(order.company))
         live.order_changed(order)
         station_sync.order_changed(order, station_sync.CANCEL)
     return req

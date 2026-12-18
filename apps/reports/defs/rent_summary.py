@@ -72,6 +72,8 @@ class RentSummary(Report):
         order_ids = [i.order_id for i in invoices]
         paid = common.payments_by_order(order_ids)
         credited = common.credit_notes_by_order(order_ids)
+        # A vehicle filter shows those vehicles' share of each bill, by fare (owner, 17 Dec 2026).
+        shares = common.fare_shares(order_ids, f, ctx.places) if f.any_vehicle else None
 
         groups = defaultdict(lambda: {"orders": 0, "net": ZERO, "credit": ZERO,
                                       **{k: ZERO for k in common.PAY_KEYS}})
@@ -80,8 +82,14 @@ class RentSummary(Report):
             key = (branch.location.state.name, invoice.issued_at.astimezone(ctx.zone).date(), branch.name)
             g = groups[key]
             g["orders"] += 1
+            credit = credited.get(invoice.order_id) or ZERO
+            if shares is not None:
+                share = shares[invoice.order_id]
+                g["net"] += share.of(invoice.net_amount)
+                g["credit"] += share.of(credit)
+                continue
             g["net"] += invoice.net_amount
-            g["credit"] += credited.get(invoice.order_id) or ZERO
+            g["credit"] += credit
             for k, v in paid[invoice.order_id].items():
                 g[k] += v
 
@@ -104,7 +112,7 @@ class RentSummary(Report):
                 g = groups[key]
                 block.append(Row({"date": key[1], "state": state, "branch": key[2], "orders": g["orders"],
                                   "net": g["net"], "credit": g["credit"], "actual": g["net"] - g["credit"],
-                                  **common.pay_cells(g)}))
+                                  **(common.pay_na() if shares is not None else common.pay_cells(g))}))
             rows += block
             rows.append(Row(total_of(block, columns), TOTAL, label="TOTAL"))
             data += block
