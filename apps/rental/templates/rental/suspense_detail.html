@@ -17,6 +17,7 @@
 {% block page_css %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static 'css/byky-screen.css' %}" />
+<link rel="stylesheet" href="{% static 'css/byky-invoice-receipt.css' %}" />
 {% endblock page_css %}
 
 {% block page_js %}
@@ -27,7 +28,7 @@
 {% endblock page_js %}
 
 {% block content %}
-<div class="scr" data-suspense data-orders-url="{{ orders_url }}" data-bill-info-url="{{ bill_info_url }}" data-customer-url="{{ customer_url }}" data-resolve-url="{{ resolve_url }}" data-cancel-url="{{ cancel_url }}">
+<div class="scr" data-suspense data-orders-url="{{ orders_url }}" data-bill-info-url="{{ bill_info_url }}" data-bill-preview-url="{{ bill_preview_url }}" data-customer-url="{{ customer_url }}" data-resolve-url="{{ resolve_url }}" data-cancel-url="{{ cancel_url }}">
 
   <div class="scr-head">
     <div>
@@ -183,5 +184,6 @@
 </div>
 
 {% include "byky/partials/drawer.html" with save_url=save_url_suspense spec=drawer_suspense module_label="Rental · Suspense Entries" %}
+{% include "rental/partials/suspense_bill_confirm.html" %}
 {% include "byky/partials/message_modal.html" %}
 {% endblock %}

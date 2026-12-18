@@ -251,6 +251,44 @@ class SuspenseSave(_SuspenseWrite):
                              "message": "Suspense entry updated." if pk else "Suspense entry added."})
 
 
+class SuspenseBillPreview(_SuspenseWrite):
+    """"Add as a bill" asks first (user, 18 Dec 2026): the printed invoice the
+    save would make, for the admin to confirm. It runs the save itself --
+    entry, bill, invoice -- and then rolls everything back, so what is shown is
+    exactly what Confirm saves, the bill number included (the counter rolls
+    back too). Every side effect of a save waits for the commit
+    (core.realtime.publish, the ERPNext outbound), so a preview sends nothing."""
+
+    def post(self, request, *args, **kwargs):
+        from django.template.loader import render_to_string
+
+        # lazy: the receipt builder lives with the screens in views.py
+        from apps.rental.views import _receipt
+        from core.timezones import zone_for
+
+        data = _payload(request)
+        pk = data.get("pk") or None
+        if not self.may("update" if pk else "create"):
+            return self.refused()
+        entry = self.entry(pk) if pk else None
+        with transaction.atomic():
+            try:
+                entry = suspense.save(request.user, data, entry)
+            except suspense.SuspenseInvalid as exc:
+                transaction.set_rollback(True)
+                return self.invalid(exc)
+            invoice = entry.bill.invoice if entry.bill_id else None
+            html = ""
+            if invoice is not None:
+                bill = _receipt(invoice, zone_for(entry.company))
+                html = render_to_string("rental/partials/invoice_receipt.html", {"bill": bill}, request=request)
+            transaction.set_rollback(True)
+        if invoice is None:
+            return JsonResponse({"ok": False, "code": "invalid", "errors": [
+                {"field": "Add as a bill", "message": "Tick Add as a bill to see the invoice."}]}, status=400)
+        return JsonResponse({"ok": True, "html": html, "bill_no": bill["invoice_no"]})
+
+
 class SuspenseResolve(_SuspenseWrite):
     def post(self, request, pk, *args, **kwargs):
         if not self.may("approve"):

@@ -1,7 +1,6 @@
 /* Suspense Entries (apps/rental/suspense.py; owner, 26 Nov 2026).
  *
- * List page: the List / Grid toggle (remembered per browser), rows and cards
- * open their entry. Both pages: the Add / Edit drawer's Suspected orders
+ * List page: rows open their entry. Both pages: the Add / Edit drawer's Suspected orders
  * picker reloads that branch's orders for the chosen date whenever either
  * changes. Detail page: Mark resolved and Cancel entry post from their dialogs.
  * The server has the last word on every rule.
@@ -12,32 +11,8 @@
   var root = document.querySelector('[data-suspense]');
   if (!root) return;
   var Crud = window.BykyCrud || {};
-  var VIEW_KEY = 'byky.suspense.view';
 
-  /* ── list / grid ─────────────────────────────────────────────────── */
-
-  function storedView() {
-    try { return window.localStorage.getItem(VIEW_KEY) || 'list'; } catch (err) { return 'list'; }
-  }
-  function showView(view) {
-    root.querySelectorAll('[data-sus-pane]').forEach(function (pane) { pane.hidden = pane.dataset.susPane !== view; });
-    root.querySelectorAll('[data-sus-view]').forEach(function (btn) {
-      var on = btn.dataset.susView === view;
-      btn.classList.toggle('is-on', on);
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-  }
-  if (root.querySelector('[data-sus-view]')) {
-    showView(storedView());
-    root.querySelectorAll('[data-sus-view]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        showView(btn.dataset.susView);
-        try { window.localStorage.setItem(VIEW_KEY, btn.dataset.susView); } catch (err) { /* private mode */ }
-      });
-    });
-  }
-
-  /* A row or card opens its entry, unless the click was on a link or button in it. */
+  /* A row opens its entry, unless the click was on a link or button in it. */
   root.addEventListener('click', function (e) {
     var target = e.target.closest('[data-href]');
     if (!target || e.target.closest('a, button')) return;
@@ -238,10 +213,63 @@
     }
 
     drawer.__susSyncBill = syncBill;
+
+    /* ── "Add as a bill" asks first (user, 18 Dec 2026) ──────────────
+       Save with the box ticked shows the invoice the save would make
+       (suspense/bill-preview/ runs the save and rolls it back), and only
+       "Confirm & add bill" lets byky-crud.js save it. Any change to the
+       drawer afterwards asks again. Runs in the capture phase, before
+       byky-crud.js's document-level Save handler. */
+    var billModal = document.querySelector('[data-sus-bill-modal]');
+    var confirmed = null;              // the Save button the admin confirmed
+    var previewing = false;
+    function unconfirm() { confirmed = null; }
+    drawer.addEventListener('input', unconfirm, true);
+    drawer.addEventListener('change', unconfirm, true);
+
+    function previewBill(button) {
+      var form = button.closest('form[data-scr-form]');
+      if (!form || !Crud.collect || !Crud.post || previewing) return;
+      previewing = true;
+      button.disabled = true;
+      Crud.post(root.dataset.billPreviewUrl, Crud.collect(form)).then(function (result) {
+        previewing = false;
+        button.disabled = false;
+        var body = result.body || {};
+        if (!body.ok) {
+          Crud.showMessages({ title: result.status === 403 ? 'Not allowed' : 'Please fix the following',
+            items: body.errors || [{ field: '', message: 'Something went wrong.' }] });
+          return;
+        }
+        billModal.querySelector('[data-sus-bill-no]').textContent = body.bill_no || '';
+        var view = billModal.querySelector('[data-sus-bill-body]');
+        view.innerHTML = body.html;
+        view.scrollTop = 0;
+        billModal.querySelector('[data-sus-bill-confirm]').onclick = function () {
+          Crud.close('suspense-bill');
+          confirmed = button;
+          button.click();              // now byky-crud.js saves it
+        };
+        Crud.open('suspense-bill');
+      });
+    }
+
+    if (addBill && billModal) {
+      drawer.addEventListener('click', function (e) {
+        var button = e.target.closest('[data-scr-save]');
+        if (!button || !addBill.checked || addBill.disabled || (billSection && billSection.hidden)) return;
+        if (confirmed === button) { confirmed = null; return; }
+        e.preventDefault();
+        e.stopPropagation();
+        previewBill(button);
+      }, true);
+    }
+
     var fill = drawer.__bykyFill;
     drawer.__bykyFill = function (mode, record) {
       fill(mode, record);
       if (addBill) {
+        confirmed = null;
         addBill.checked = false;
         setValue(field('bill_dial_code'), '971');      // UAE by default; any code may be picked
         showCustomer(null);

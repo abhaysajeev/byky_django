@@ -216,7 +216,7 @@ def test_the_page_is_registered_under_rental_with_its_actions(db):
     assert set(page.actions) == {"create", "read", "update", "delete", "approve"}
 
 
-def test_the_list_shows_open_entries_in_both_views_and_filters(client_in, world, shop):
+def test_the_list_shows_open_entries_with_status_tabs_and_filters(client_in, world, shop):
     order = make_order(world, shop, "ORD-77", day=-1)
     add(client_in, world, suspected_orders=[str(order.pk)])
     done = add(client_in, world, kind="excess", amount="5").json()["pk"]
@@ -225,7 +225,11 @@ def test_the_list_shows_open_entries_in_both_views_and_filters(client_in, world,
     response = client_in.get(LIST)
     html = response.content.decode()
     assert [r["kind"] for r in response.context["rows"]] == ["short"]            # Open by default
-    assert 'data-sus-pane="list"' in html and 'data-sus-pane="grid"' in html
+    assert "data-sus-pane" not in html and "scr-sus-grid" not in html           # list only (18 Dec 2026)
+    tabs = {t["value"]: t["count"] for t in response.context["tabs"]}
+    assert tabs == {"open": 1, "resolved": 1, "cancelled": 0, "all": 2}
+    assert 'name="status"' in html and "<select name=\"status\"" not in html
+    assert [r["kind"] for r in client_in.get(LIST, {"status": "resolved"}).context["rows"]] == ["excess"]
     assert "ORD-77" in html and "−30.00" in html
     assert "Suspense Entries" in html                                           # in the sidebar too
     assert len(client_in.get(LIST, {"status": "all"}).context["rows"]) == 2

@@ -13,10 +13,10 @@ from decimal import Decimal
 import pytest
 from django.db import IntegrityError, transaction
 
-from apps.company.models import Branch, BranchType
+from apps.company.models import Branch, BranchType, CompanyConfig
 from apps.fleet.models import Vehicle
+from apps.rental import api, services, suspense
 from apps.rental import requests as order_requests
-from apps.rental import services
 from apps.rental.models import (
     Customer,
     Invoice,
@@ -30,15 +30,25 @@ from apps.rental.models import (
 )
 from apps.rental.tests import test_order_screens as order_screens
 from apps.rental.tests.conftest import make_customer, post
+from apps.tracking import calibration
 from core.enums import UserScope
 from core.ids import uuid7
+from core.timezones import zone_for
 
 at, shop = order_screens.at, order_screens.shop
 
 SAVE = "/rental/suspense/save/"
+PREVIEW = "/rental/suspense/bill-preview/"
 
 
 def stamp(moment):
+    """A time as the drawer's time picker sends it (user, 18 Dec 2026): the
+    date is the entry's own."""
+    return f"{moment:%H:%M}"
+
+
+def full_stamp(moment):
+    """The older date-and-time shape, still read."""
     return f"{moment:%d %b %Y, %H:%M}"
 
 
@@ -193,13 +203,26 @@ def test_a_vehicle_of_another_branch_is_refused(client_in, world, bills):
 
 def test_times_must_fall_in_the_business_day_and_in_order(client_in, world, bills):
     today = at(0, world=world)
-    outside = add_bill(client_in, world, bills, bill_end=stamp(today)).json()["errors"]
+    outside = add_bill(client_in, world, bills, bill_end=full_stamp(today)).json()["errors"]
     assert "Start time" in [e["field"] for e in outside]
 
     yesterday = at(-1, world=world)
     backwards = add_bill(client_in, world, bills, bill_start=stamp(yesterday),
                          bill_end=stamp(yesterday - datetime.timedelta(minutes=5))).json()["errors"]
     assert "Return time" in [e["field"] for e in backwards]
+
+
+def test_times_are_on_the_entrys_date_and_after_midnight_is_the_same_business_day(client_in, world, bills):
+    """The drawer sends the time only; before the day start is the next morning."""
+    CompanyConfig.objects.update_or_create(company=world["company"],
+                                           defaults={"report_day_start": datetime.time(4)})
+    assert add_bill(client_in, world, bills, bill_start="23:30", bill_end="01:30").json()["ok"] is True
+
+    order = Order.objects.get()
+    day = at(-1, world=world)
+    assert order.start_time == day.replace(hour=23, minute=30)
+    assert order.completed_at == (day + datetime.timedelta(days=1)).replace(hour=1, minute=30)
+    assert order.items.get().run_minutes == 120
 
 
 def test_no_availability_check_on_the_vehicle(client_in, world, bills):
@@ -232,7 +255,8 @@ def test_order_and_invoice_screens_show_it_as_a_web_bill(client_in, world, bills
     assert detail.status_code == 200 and b"SUSADC1000001" in detail.content
 
 
-def test_cancel_invoice_voids_it_and_the_entry_stays_resolved(client_in, world, bills, user):
+def test_cancel_invoice_voids_it_and_reopens_the_entry(client_in, world, bills, user):
+    """User, 18 Dec 2026: the entry goes back to Open, so it can be billed again."""
     add_bill(client_in, world, bills)
     order = Order.objects.get()
     user.scope = UserScope.SYSTEM
@@ -240,7 +264,88 @@ def test_cancel_invoice_voids_it_and_the_entry_stays_resolved(client_in, world, 
 
     order.refresh_from_db()
     assert order.status == OrderStatus.CANCELLED and order.invoice.is_void
-    assert SuspenseEntry.objects.get().status == SuspenseStatus.RESOLVED
+    entry = SuspenseEntry.objects.get()
+    assert (entry.status, entry.bill, entry.resolved_at, entry.resolution_remarks) == (
+        SuspenseStatus.OPEN, None, None, "")
+    assert "Bill SUSADC1000001 cancelled" in entry.remarks and "Entered twice" in entry.remarks
+
+    again = post(client_in, SAVE, {**bill_data(world, bills), "pk": str(entry.pk)}).json()
+    assert again["ok"] is True, again
+    entry.refresh_from_db()
+    assert entry.status == SuspenseStatus.RESOLVED and entry.bill.order_no == "SUSADC1000002"
+
+
+def test_a_cancelled_bill_never_reaches_a_tablet(client_in, world, bills, user):
+    add_bill(client_in, world, bills)
+    order = Order.objects.get()
+    user.scope = UserScope.SYSTEM
+    order_requests.cancel_settled(user, order.pk, "Entered twice")
+
+    for _source, queryset in order_requests._station_sources(world["adc1"], None):
+        assert not queryset.filter(order=order).exists()
+    assert api.order_details_for([order.pk], zone_for(world["company"])) == {}
+
+
+# -- Printing ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("phone", ["55 111 2222", "50 123 4567"])         # a new phone / Ahmed's
+def test_the_invoice_previews_prints_and_opens(client_in, world, bills, phone):
+    add_bill(client_in, world, bills, bill_phone=phone)
+    invoice = Invoice.objects.get()
+
+    for url in (f"/rental/invoice/{invoice.pk}/receipt/", f"/rental/invoice/{invoice.pk}/print/",
+                f"/rental/invoice/{invoice.pk}/"):
+        response = client_in.get(url)
+        assert response.status_code == 200, url
+        assert b"SUSADC1000001" in response.content
+
+
+def test_the_order_history_describes_the_bill(client_in, world, bills):
+    add_bill(client_in, world, bills)
+    html = client_in.get(f"/rental/order/{Order.objects.get().pk}/").content.decode()
+    assert "Suspense bill · AED 105" in html and "Settled · Net AED 105" in html
+    assert "None" not in html.split("History", 1)[-1]
+
+
+# -- Confirm with the invoice first --------------------------------------------------------
+
+
+def test_the_preview_shows_the_invoice_and_keeps_nothing(client_in, world, bills):
+    body = post(client_in, PREVIEW, bill_data(world, bills)).json()
+
+    assert body["ok"] is True and body["bill_no"] == "SUSADC1000001"
+    assert "SUSADC1000001" in body["html"] and "Walk-in Guest" in body["html"]
+    assert not (SuspenseEntry.objects.exists() or Order.objects.exists() or Invoice.objects.exists()
+                or Payment.objects.exists())
+    assert add_bill(client_in, world, bills).json()["ok"] is True
+    assert Order.objects.get().order_no == "SUSADC1000001"          # the number was not used up
+
+
+def test_the_preview_refuses_what_the_save_would(client_in, world, bills):
+    body = post(client_in, PREVIEW, bill_data(world, bills, bill_phone="")).json()
+    assert body["ok"] is False and "Phone" in [e["field"] for e in body["errors"]]
+    unticked = post(client_in, PREVIEW, bill_data(world, bills, add_bill=False)).json()
+    assert unticked["ok"] is False and not SuspenseEntry.objects.exists()
+
+
+# -- Elsewhere -----------------------------------------------------------------------------
+
+
+def test_a_bill_is_never_a_suspected_order(client_in, world, bills, user):
+    add_bill(client_in, world, bills)
+    tablet = order_screens.make_order(world, bills, "ADC1-1", day=-1)
+
+    day = at(-1, world=world).date()
+    assert list(suspense.orders_for_day(user, world["adc1"], day)) == [tablet]
+
+
+def test_calibration_ignores_the_bills_typed_times(client_in, world, bills):
+    add_bill(client_in, world, bills)
+    day = at(-1, world=world)
+    away = calibration._away_intervals([bills["mo41"].pk], day - datetime.timedelta(hours=1),
+                                       day + datetime.timedelta(hours=2))
+    assert away == {}
 
 
 # -- The database keeps tablet bills whole -------------------------------------------------
