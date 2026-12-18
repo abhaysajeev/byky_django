@@ -23,6 +23,24 @@ from apps.reports.base import COUNT, DATE, MONEY, ZERO, Column, Kpi, Report, Row
 INVOICE, CREDIT = "Invoice", "Credit Note"
 
 
+class _Unregistered:
+    """A suspense bill's customer with no customer record (owner, 18 Dec 2026):
+    only the name and number on the bill. Grouped by that number."""
+
+    def __init__(self, order):
+        self.pk = ("unregistered", order.customer_mobile, order.customer_name)
+        self.full_name, self.mobile_full, self.email = order.customer_name, order.customer_mobile, ""
+        self.status_label = "Not registered"
+
+
+def _who(order):
+    customer = order.customer
+    if customer is None:
+        return _Unregistered(order)
+    customer.status_label = "Blocked" if customer.is_blocked else "Active"
+    return customer
+
+
 class CustomerWiseRent(Report):
     slug = "customer-wise-rent"
     title = "Customer Wise Rent Details"
@@ -43,7 +61,7 @@ class CustomerWiseRent(Report):
         # a cancelled order's bill and credit notes count nowhere (apps/rental/counted.py)
         invoices = self._narrow(counted(invoices_for(ctx.user)).filter(issued_at__gte=f.since, issued_at__lt=f.until), f)
         for inv in invoices.select_related("order__customer").annotate(n_items=Count("items")):
-            customer = inv.order.customer
+            customer = _who(inv.order)
             customers[customer.pk] = customer
             g = groups[(customer.pk, local(inv.issued_at, ctx.zone).date(), INVOICE)]
             g["count"] += 1
@@ -54,7 +72,7 @@ class CustomerWiseRent(Report):
         notes = self._narrow(counted(credit_notes_for(ctx.user)).filter(
             status=CreditNoteStatus.APPROVED, decided_at__gte=f.since, decided_at__lt=f.until), f)
         for note in notes.select_related("order__customer").annotate(n_items=Count("invoice__items")):
-            customer = note.order.customer
+            customer = _who(note.order)
             customers[customer.pk] = customer
             g = groups[(customer.pk, local(note.decided_at, ctx.zone).date(), CREDIT)]
             g["count"] += 1
@@ -82,7 +100,7 @@ class CustomerWiseRent(Report):
             customer, g = customers[key[0]], groups[key]
             rows.append(Row({
                 "type": key[2], "customer": customer.full_name, "mobile": customer.mobile_full,
-                "email": customer.email or None, "status": "Blocked" if customer.is_blocked else "Active",
+                "email": customer.email or None, "status": customer.status_label,
                 "date": key[1], **g,
             }))
         bills = [r for r in rows if r.cells["type"] == INVOICE]

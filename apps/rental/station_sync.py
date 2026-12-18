@@ -96,6 +96,8 @@ def order_changed(order, action, *, device=None, item=None, new_item=None):
     manager action has none."""
     if action not in VERBS:
         return                                   # a request / credit-note call: not an order change
+    if order.is_suspense_bill:
+        return                                   # web-made, not in the operator app (owner, 18 Dec 2026)
     order_id, device_id = order.pk, getattr(device, "pk", device)
     item_id = getattr(item, "pk", None) or getattr(new_item, "pk", None)
     at = timezone.now()
