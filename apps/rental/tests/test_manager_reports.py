@@ -4,11 +4,14 @@ station (settled orders by settle day), and the orders booked in a range with
 a status summary -- narrowed by state, station, vehicle type and vehicle --
 and the vehicle type and vehicle masters."""
 
+import datetime
+
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from apps.company.models import Branch, BranchType, Location, State
+from apps.crew.models import Designation, DutyRoster, Employee
 from apps.fleet.models import Category, Vehicle, VehicleType
 from apps.rental import credit_notes, reports
 from apps.rental.models import Invoice, InvoiceItem, Order, OrderItem, OrderItemStatus, OrderStatus
@@ -27,6 +30,7 @@ BRANCHES = "/api/v1/manager/branches"
 LOCATIONS = "/api/v1/manager/locations"
 BY_STATE = "/api/v1/manager/reports/collections/states"
 BY_BRANCH = "/api/v1/manager/reports/collections/branches"
+DUBAI_ZONE = datetime.timezone(datetime.timedelta(hours=4))
 ORDERS = "/api/v1/manager/reports/orders"
 CATEGORIES = "/api/v1/manager/categories"
 TYPES = "/api/v1/manager/vehicle-types"
@@ -644,7 +648,22 @@ def test_the_master_is_in_the_api_docs(client, db):
 # -- Owner, 15 Dec 2026 ---------------------------------------------------------------
 
 
-def test_a_station_that_sold_nothing_is_not_listed(client, world, manager, settled, dubai):
+def rostered(world, branch, on="2026-10-02", day_type="working", code="RST1"):
+    """One employee's roster day at `branch` (owner, 17 Dec 2026: rostered stations are listed)."""
+    designation, _ = Designation.objects.get_or_create(company=branch.company, code="CASH",
+                                                       defaults={"title": "Cashier"})
+    employee, _ = Employee.objects.get_or_create(company=branch.company, employee_code=code,
+                                                 defaults={"first_name": code, "designation": designation})
+    working = day_type == "working"
+    day = datetime.date.fromisoformat(on)
+    shift = {"shift1_start": datetime.datetime.combine(day, datetime.time(9), DUBAI_ZONE),
+             "shift1_end": datetime.datetime.combine(day, datetime.time(17), DUBAI_ZONE)} if working else {}
+    return DutyRoster.objects.create(employee=employee, date=day, day_type=day_type,
+                                     role="cashier" if working else "", branch=branch if working else None,
+                                     **shift)
+
+
+def test_a_station_that_sold_nothing_is_not_listed_unless_rostered(client, world, manager, settled, dubai):
     flat = get(client, manager, BY_BRANCH, state_id=world["adc1"].location.state_id, **DAY)
     empty = get(client, manager, BY_BRANCH, state_id=dubai["state"].pk, **DAY)
     nowhere = get(client, manager, BY_BRANCH, from_date="2026-11-01", to_date="2026-11-01")
@@ -652,6 +671,49 @@ def test_a_station_that_sold_nothing_is_not_listed(client, world, manager, settl
     assert [b["name"] for b in flat["branches"]] == ["Abu Dhabi Corniche 1"]
     assert (empty["branches"], empty["total"]["net_amount"]) == ([], "0.000")
     assert (nowhere["states"], nowhere["total"]["orders"]) == ([], 0)
+
+
+def test_a_rostered_station_that_sold_nothing_is_listed_with_zeros(client, world, manager, settled, dubai):
+    rostered(world, dubai["open"])
+    sold = get(client, manager, BY_BRANCH, **DAY)                            # before: Abu Dhabi only
+
+    flat = get(client, manager, BY_BRANCH, state_id=dubai["state"].pk, **DAY)
+    grouped = get(client, manager, BY_BRANCH, **DAY)
+
+    zero = {"branch_id": dubai["open"].pk, "code": "CPG1", "name": "Creek Park Gate 1", "orders": 0,
+            "net_amount": "0.000", "credit_notes": "0.000", "card_payment": "0.000", "cash_payment": "0.000"}
+    assert flat["branches"] == [zero]
+    assert flat["total"]["orders"] == 0 and flat["total"]["net_amount"] == "0.000"
+    by_state = {s["name"]: [b["name"] for b in s["branches"]] for s in grouped["states"]}
+    assert by_state["Dubai"] == ["Creek Park Gate 1"]
+    assert "Abu Dhabi Corniche 1" in [b["name"] for s in grouped["states"] for b in s["branches"]]
+    assert grouped["total"] == sold["total"]                                 # a zero row adds nothing
+    rows = [b for s in grouped["states"] for b in s["branches"]]
+    assert sum(r["orders"] for r in rows) == grouped["total"]["orders"]
+
+
+def test_off_days_leave_and_days_outside_the_range_do_not_list_a_station(client, world, manager, settled, dubai):
+    rostered(world, dubai["open"], day_type="week_off", code="RST1")
+    rostered(world, dubai["open"], day_type="sick_leave", code="RST2")
+    rostered(world, dubai["open"], on="2026-10-03", code="RST3")             # the day after the range
+
+    data = get(client, manager, BY_BRANCH, state_id=dubai["state"].pk, **DAY)
+    week = get(client, manager, BY_BRANCH, state_id=dubai["state"].pk,
+               from_date="2026-10-02", to_date="2026-10-03")
+
+    assert data["branches"] == []
+    assert [b["name"] for b in week["branches"]] == ["Creek Park Gate 1"]    # in range: listed
+
+
+def test_another_companys_rostered_station_is_not_listed(client, world, manager, settled):
+    adc1 = world["adc1"]
+    theirs = Branch.objects.create(company=world["other"], location=adc1.location, short_code="OTH1",
+                                   name="Their Station", branch_type=BranchType.STATION)
+    rostered(world, theirs, code="OTH9")
+
+    names = [b["name"] for s in get(client, manager, BY_BRANCH, **DAY)["states"] for b in s["branches"]]
+
+    assert "Their Station" not in names
 
 
 def test_a_free_order_or_a_credit_note_keeps_a_station_listed(client, world, manager, settled):
@@ -672,6 +734,14 @@ def test_with_a_type_only_stations_that_rented_it_are_listed(client, world, mana
 
     assert [b["name"] for s in berg["states"] for b in s["branches"]] == ["Abu Dhabi Corniche 1"]
     assert (kart["states"], kart["total"]["orders"]) == ([], 0)
+
+
+def test_with_a_type_a_rostered_station_that_rented_none_is_not_listed(client, world, manager, split, dubai):
+    rostered(world, dubai["open"])
+
+    berg = get(client, manager, BY_BRANCH, vehicle_type_id=world["berg"].pk, **DAY)
+
+    assert [b["name"] for s in berg["states"] for b in s["branches"]] == ["Abu Dhabi Corniche 1"]
 
 
 def masters(client, manager, url, key, **request_data):
