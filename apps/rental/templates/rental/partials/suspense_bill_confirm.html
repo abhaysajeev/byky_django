@@ -1,0 +1,23 @@
+{% comment %}
+"Add as a bill" asks first (user, 18 Dec 2026): the drawer's Save, with the
+box ticked, shows the invoice the save would make -- the real receipt
+(rental/partials/invoice_receipt.html), built by suspense/bill-preview/ and
+rolled back -- and only Confirm saves it. byky-suspense.js fills and drives it.
+{% endcomment %}
+<div class="scr-modal-veil no-print" data-scr-modal-veil="suspense-bill" hidden></div>
+<div class="scr-modal bill-modal" data-scr-modal="suspense-bill" data-sus-bill-modal hidden role="dialog" aria-modal="true" aria-labelledby="sus-bill-title">
+  <div class="scr-modal-head no-print">
+    <div>
+      <div class="scr-modal-title" id="sus-bill-title">Add as a bill <span data-sus-bill-no></span></div>
+      <p class="scr-modal-sub">This invoice is made and counted in every report when you confirm.</p>
+    </div>
+    <button type="button" class="scr-drawer-close" data-scr-modal-close aria-label="Close">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg>
+    </button>
+  </div>
+  <div class="scr-modal-body" data-sus-bill-body></div>
+  <div class="scr-modal-foot no-print" style="justify-content:flex-end">
+    <button type="button" class="bill-btn" data-scr-modal-close>Back</button>
+    <button type="button" class="bill-btn bill-btn-print" data-sus-bill-confirm>Confirm &amp; add bill</button>
+  </div>
+</div>

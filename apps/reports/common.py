@@ -5,8 +5,9 @@ payment-mode columns and how a person is named."""
 import datetime
 from collections import defaultdict
 from dataclasses import dataclass
+from decimal import ROUND_DOWN, Decimal
 
-from django.db.models import Exists, OuterRef, Q, Sum
+from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Sum, Value, When
 from django.db.models.functions import ExtractHour, ExtractMinute
 
 from apps.rental import order_status as display
@@ -16,9 +17,11 @@ from apps.rental.models import (
     CreditNoteStatus,
     OrderAction,
     OrderEvent,
+    OrderItem,
     OrderItemStatus,
     OrderRequest,
     OrderRequestStatus,
+    OrderStatus,
     Payment,
     PaymentKind,
 )
@@ -150,6 +153,71 @@ def vehicle_q(f, prefix=""):
               | Q(**{f"{prefix}vehicle__vehicle_name__icontains": text})
               | Q(**{f"{prefix}vehicle__identifier__icontains": text}))
     return q
+
+
+# -- A vehicle filter's share of each bill (owner, 17 Dec 2026) ---------------------------
+#
+# With a category, vehicle type or vehicle number filter, a collection report
+# shows the matching vehicles' share of each bill, not the whole bill. Only the
+# fare is stored per vehicle; the discount, VAT, rounding, credit notes and what
+# was paid belong to the whole bill, so each is split over the bill's billed
+# lines by fare. Payments by mode are not split: they show N.A.
+
+NA = "N.A"
+
+
+class Share:
+    """One order's matching vehicles' part of any of its amounts. Each amount is
+    split over every billed line by weight, rounded to the company's decimals
+    by largest remainder -- so a bill's lines always add up to the bill, and
+    the category filters add up to the unfiltered report -- then the matching
+    lines are summed."""
+
+    def __init__(self, weights, matching, places):
+        self.weights = list(weights)
+        self.matching = list(matching)
+        self.unit = Decimal(1).scaleb(-places)
+
+    def of(self, amount):
+        if amount is None:
+            return None
+        if not any(self.matching):
+            return ZERO
+        weights = self.weights if sum(self.weights) > 0 else [Decimal(1)] * len(self.weights)
+        total = sum(weights)
+        sign = -1 if amount < 0 else 1
+        whole = abs(Decimal(amount))
+        exact = [whole * w / total for w in weights]
+        parts = [e.quantize(self.unit, rounding=ROUND_DOWN) for e in exact]
+        left = int((whole.quantize(self.unit) - sum(parts)) / self.unit)
+        for i in sorted(range(len(parts)), key=lambda i: (-(exact[i] - parts[i]), i))[:max(left, 0)]:
+            parts[i] += self.unit
+        return sign * sum((p for p, m in zip(parts, self.matching, strict=True) if m), ZERO)
+
+
+def fare_shares(order_ids, f, places):
+    """{order_id: Share} for the vehicle filter in `f`. The weights are the
+    billed lines' fare: total_amount (base + overtime, what the bill was made
+    from) on a settled order, base_fare on one still running. An order with
+    no billed line gets a share of 0."""
+    rows = (OrderItem.objects.filter(order_id__in=list(order_ids), status__in=BILLING)
+            .annotate(matching=Case(When(vehicle_q(f), then=Value(True)), default=Value(False),
+                                    output_field=BooleanField()))
+            .values("order_id", "order__status", "total_amount", "base_fare", "matching")
+            .order_by("order_id", "start_time", "pk"))
+    lines = defaultdict(list)
+    for row in rows:
+        fare = row["total_amount"] if row["order__status"] == OrderStatus.COMPLETED else row["base_fare"]
+        lines[row["order_id"]].append((fare or ZERO, row["matching"]))
+    shares = defaultdict(lambda: Share([], [], places))
+    for order_id, items in lines.items():
+        shares[order_id] = Share([w for w, _ in items], [m for _, m in items], places)
+    return shares
+
+
+def pay_na():
+    """The payment cells under a vehicle filter: a payment is not split by vehicle."""
+    return {f"pay_{key}": NA for key in PAY_KEYS}
 
 
 # -- Payments by mode ----------------------------------------------------------------

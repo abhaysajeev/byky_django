@@ -17,6 +17,7 @@
 {% block page_css %}
 {{ block.super }}
 <link rel="stylesheet" href="{% static 'css/byky-screen.css' %}" />
+<link rel="stylesheet" href="{% static 'css/byky-invoice-receipt.css' %}" />
 {% endblock page_css %}
 
 {% block page_js %}
@@ -27,7 +28,7 @@
 {% endblock page_js %}
 
 {% block content %}
-<div class="scr" data-suspense data-orders-url="{{ orders_url }}" data-resolve-url="{{ resolve_url }}" data-cancel-url="{{ cancel_url }}">
+<div class="scr" data-suspense data-orders-url="{{ orders_url }}" data-bill-info-url="{{ bill_info_url }}" data-bill-preview-url="{{ bill_preview_url }}" data-customer-url="{{ customer_url }}" data-resolve-url="{{ resolve_url }}" data-cancel-url="{{ cancel_url }}">
 
   <div class="scr-head">
     <div>
@@ -84,6 +85,27 @@
       </div>
     </div>
 
+    {% if bill %}
+    <div class="scr-card">
+      <div class="scr-form-head">
+        <div class="scr-form-title-row">
+          <h2 class="scr-form-title">Bill</h2>
+          <span class="scr-badge {% if bill.void %}scr-badge-inactive{% else %}scr-badge-approved{% endif %}"><i></i>{{ bill.status_label }}</span>
+        </div>
+      </div>
+      <div class="scr-form-body scr-mon-body">
+        <div class="scr-detail-rows">
+          <div class="scr-detail-row"><span class="scr-detail-label">Bill No.</span><span class="scr-detail-value"><a class="scr-link-blue" href="{{ bill.url }}">{{ bill.no }}</a></span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Vehicle</span><span class="scr-detail-value">{{ bill.vehicle|default:"—" }}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Customer</span><span class="scr-detail-value">{{ bill.customer }}{% if bill.mobile %} · {{ bill.mobile }}{% endif %}{% if not bill.registered %} <span class="scr-state">(not registered)</span>{% endif %}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Start</span><span class="scr-detail-value">{{ bill.start|date:"d M Y, H:i" }}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Return</span><span class="scr-detail-value">{{ bill.end|date:"d M Y, H:i" }}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Payment</span><span class="scr-detail-value">{{ bill.payment_mode|default:"—" }}</span></div>
+          <div class="scr-detail-row"><span class="scr-detail-label">Net</span><span class="scr-detail-value"><b>AED {{ bill.net|money }}</b> <span class="scr-state">(VAT {{ bill.tax|money }} included)</span></span></div>
+        </div>
+      </div>
+    </div>
+    {% else %}
     <div class="scr-card">
       <div class="scr-form-head"><div class="scr-form-title-row"><h2 class="scr-form-title">Suspected orders</h2><span class="scr-toolbar-count">{{ orders|length }}</span></div></div>
       {% if orders %}
@@ -107,6 +129,7 @@
       <div class="scr-form-body scr-mon-body"><p class="scr-sus-card-none">No order was named. The admin team will trace it from the day's orders.</p></div>
       {% endif %}
     </div>
+    {% endif %}
   </div>
 
   {% if entry.status == "open" and perm.approve %}
@@ -161,5 +184,6 @@
 </div>
 
 {% include "byky/partials/drawer.html" with save_url=save_url_suspense spec=drawer_suspense module_label="Rental · Suspense Entries" %}
+{% include "rental/partials/suspense_bill_confirm.html" %}
 {% include "byky/partials/message_modal.html" %}
 {% endblock %}

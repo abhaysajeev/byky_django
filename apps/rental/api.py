@@ -536,7 +536,7 @@ def order_details_for(order_ids, zone):
     from apps.rental.models import Order, OrderItem, Payment
 
     orders = (
-        Order.objects.filter(pk__in=set(order_ids))
+        Order.objects.filter(pk__in=set(order_ids), is_suspense_bill=False)   # web-only bills never reach a tablet
         .select_related("created_by", "discount_claim", "invoice__issued_by")
         .prefetch_related(
             Prefetch("items", queryset=OrderItem.objects.select_related("vehicle").order_by("start_time",

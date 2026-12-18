@@ -255,11 +255,14 @@ def _retention_days(reader):
 
 def _away_intervals(vehicle_ids, window_from, window_to):
     """{vehicle_id: [(from, to)]}: rented or on a test ride during the window --
-    readings then are of a bike riding, not parked, and are left out."""
+    readings then are of a bike riding, not parked, and are left out. A suspense
+    bill's line is not a ride (its times are typed in afterwards on the web,
+    apps/rental/suspense.py), so it never hides readings."""
     from apps.rental.models import OrderItem
 
     away = {}
-    lines = OrderItem.objects.filter(vehicle_id__in=vehicle_ids, start_time__lt=window_to).filter(
+    lines = OrderItem.objects.filter(vehicle_id__in=vehicle_ids, start_time__lt=window_to,
+                                     order__is_suspense_bill=False).filter(
         Q(end_time__isnull=True) | Q(end_time__gt=window_from)).values_list("vehicle_id", "start_time", "end_time")
     rides = TestRide.objects.filter(vehicle_id__in=vehicle_ids, started_at__lt=window_to).filter(
         Q(ended_at__isnull=True) | Q(ended_at__gt=window_from)).values_list("vehicle_id", "started_at", "ended_at")

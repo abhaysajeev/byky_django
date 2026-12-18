@@ -188,7 +188,9 @@
     post: post, postFile: postFile, toast: toast, toastAfterReload: toastAfterReload,
     showMessages: showMessages, open: open, close: close,
     // byky-fare.js: deleting a season from the fare form asks first, in the same modal.
-    confirmThen: confirmThen
+    confirmThen: confirmThen,
+    // byky-suspense.js: "Add as a bill" previews the save with the drawer's own fields.
+    collect: collect
   };
 
   /* ── reading the drawer ───────────────────────────────────────────── */
