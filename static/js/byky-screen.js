@@ -60,6 +60,11 @@
   root.querySelectorAll('form[data-scr-autosubmit] select').forEach(function (select) {
     select.addEventListener('change', function () { select.form.submit(); });
   });
+  // A search-combo filter (e.g. the Vehicle list's Vehicle Number): picking a
+  // row sets its hidden input and fires change -- run the filter then too.
+  root.querySelectorAll('form[data-scr-autosubmit] [data-scr-combo] input[type=hidden]').forEach(function (hidden) {
+    hidden.addEventListener('change', function () { hidden.form.submit(); });
+  });
 
   // A row that opens its record (tr[data-scr-href]): the whole row is the
   // target; a link or button inside it keeps its own click.

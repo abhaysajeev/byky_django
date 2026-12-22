@@ -43,13 +43,15 @@ STAMP = "%d/%m/%Y %I:%M %p"
 # The filter bar's own words -- State and Branch, as the client's report sheets name them.
 SCREEN_LABELS = {
     "state": "State", "branch": "Branch", "cashier": "Cashier", "category": "Category",
-    "vehicle_type": "Vehicle type", "card_type": "Card type", "card_grade": "Card grade",
+    "vehicle_type": "Vehicle type", "vehicle": "Vehicle no", "card_type": "Card type", "card_grade": "Card grade",
     "asset_type": "Asset type", "customer": "Customer name", "phone": "Phone no", "order_no": "Order no",
     "vehicle_no": "Vehicle no", "credit_note_no": "Credit note no", "device": "Device name",
     "rfid": "RFID tag no", "card_no": "Card number", "asset": "Asset code or serial", "status": "Status",
     "payment_mode": "Payment mode", "discount": "Discount type",
     "time_from": "From time", "time_to": "To time",
 }
+# Too many items for a dropdown: a type-to-search pick-list (byky-reports.js).
+COMBO_FILTERS = ("vehicle",)
 # Shown in the bar itself; the rest under More filters.
 PRIMARY = ("state", "branch")
 
@@ -134,6 +136,14 @@ class _Report:
         return self.report.page_code
 
 
+def _chosen(items, value):
+    """A pick-list's chosen item as its search box shows it: "KB 160 — KB160"."""
+    item = next((o for o in items if str(o["id"]) == value), None) if value else None
+    if item is None:
+        return ""
+    return f"{item['name']} — {item['sub']}" if item.get("sub") else item["name"]
+
+
 class ReportView(_Report, PagePermissionMixin, ThemedTemplateView):
     template_name = "reports/report.html"
 
@@ -146,14 +156,16 @@ class ReportView(_Report, PagePermissionMixin, ThemedTemplateView):
         inputs = ctx.f.inputs()
         bar = []
         for key in report.filters:
-            kind = ("select" if key in ID_FILTERS else "status" if key in CHOICE_FILTERS
-                    else "time" if key in TIME_FILTERS else "text")
+            kind = ("combo" if key in COMBO_FILTERS else "select" if key in ID_FILTERS
+                    else "status" if key in CHOICE_FILTERS else "time" if key in TIME_FILTERS else "text")
             bar.append({
                 "key": key, "label": SCREEN_LABELS[key], "kind": kind, "value": inputs.get(key, ""),
-                "options": opts.get(key, []) if kind == "select" else [
+                "options": opts.get(key, []) if kind in ("select", "combo") else [
                     {"id": v, "name": n} for v, n in choices(report, key)],
                 "parent": PARENT.get(key), "primary": key in PRIMARY,
                 "placeholder": SCREEN_LABELS[key] if key in TEXT_FILTERS else "",
+                "json_id": f"rpt-opts-{key}",
+                "chosen": _chosen(opts.get(key, []), inputs.get(key, "")) if kind == "combo" else "",
             })
         context.update({
             "report": report,
