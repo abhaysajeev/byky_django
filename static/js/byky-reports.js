@@ -363,6 +363,97 @@
     });
   }
 
+  // -- pick-lists (data-rpt-combo, reports/_field.html) ----------------------------------
+  // Vehicle No (client, 22 Dec 2026): type part of a number or code, pick one
+  // vehicle; the hidden input carries its id. Typing again un-picks it, and a
+  // box left with unpicked text is emptied on leaving it, so what the box shows
+  // is always what Apply sends. Like every filter, it runs on Apply.
+  function label(item) { return item.sub ? item.name + ' — ' + item.sub : item.name; }
+
+  $$('[data-rpt-combo]', form).forEach(function (wrap) {
+    var input = $('[data-rpt-combo-input]', wrap);
+    var list = $('.rpt-combo-list', wrap);
+    var hidden = $('input[type=hidden]', wrap);
+    var items = [];
+    try { items = JSON.parse(document.getElementById(wrap.getAttribute('data-source')).textContent); } catch (err) { items = []; }
+    var shown = [];
+    var active = -1;
+
+    function close() { list.hidden = true; active = -1; }
+
+    function pick(item) {
+      hidden.value = String(item.id);
+      input.value = label(item);
+      close();
+      hidden.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function mark(i) {
+      active = i;
+      $$('.rpt-combo-item', list).forEach(function (row, n) { row.classList.toggle('is-active', n === i); });
+    }
+
+    function render() {
+      var q = input.value.trim().toLowerCase();
+      shown = (q ? items.filter(function (it) {
+        return it.name.toLowerCase().indexOf(q) > -1 || (it.sub || '').toLowerCase().indexOf(q) > -1;
+      }) : items).slice(0, 30);
+      list.innerHTML = '';
+      if (!shown.length) {
+        var empty = document.createElement('div');
+        empty.className = 'rpt-combo-empty';
+        empty.textContent = 'No vehicle matches';
+        list.appendChild(empty);
+      }
+      shown.forEach(function (item) {
+        var row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'rpt-combo-item';
+        row.setAttribute('role', 'option');
+        row.textContent = item.name;
+        if (item.sub) {
+          var sub = document.createElement('span');
+          sub.className = 'rpt-combo-sub';
+          sub.textContent = item.sub;
+          row.appendChild(sub);
+        }
+        row.addEventListener('mousedown', function (e) { e.preventDefault(); pick(item); });
+        list.appendChild(row);
+      });
+      active = -1;
+      list.hidden = false;
+    }
+
+    input.addEventListener('input', function () {
+      if (hidden.value) { hidden.value = ''; hidden.dispatchEvent(new Event('change', { bubbles: true })); }
+      render();
+    });
+    input.addEventListener('focus', render);
+    input.addEventListener('blur', function () {
+      close();
+      if (!hidden.value) input.value = '';
+    });
+    input.addEventListener('keydown', function (e) {
+      if (list.hidden) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!shown.length) return;
+        var next = e.key === 'ArrowDown' ? active + 1 : active - 1;
+        mark((next + shown.length) % shown.length);
+      } else if (e.key === 'Enter' && active > -1) {
+        e.preventDefault();            // pick, don't run the report yet
+        pick(shown[active]);
+      } else if (e.key === 'Escape') {
+        close();
+      }
+    });
+  });
+
+  // Clear empties a pick-list's search box too (its hidden input is cleared above).
+  $('[data-rpt-clear]').addEventListener('click', function () {
+    $$('[data-rpt-combo-input]', form).forEach(function (input) { input.value = ''; });
+  });
+
   cascadeAll();
   countMore();
   draw(current);

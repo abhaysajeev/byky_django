@@ -482,6 +482,8 @@ def filtered_vehicles(request):
     screen was showing.
 
       q          identifier, code, name, vehicle type, RFID tag or branch
+      category   a vehicle category id (its vehicle type's category)
+      vehicle    one vehicle's id -- the Vehicle Number pick-list (client, 22 Dec 2026)
       type       a vehicle type id
       branch     a branch id, or "none" for vehicles at no station
       available  "yes" / "no"
@@ -496,6 +498,10 @@ def filtered_vehicles(request):
             | Q(vehicle_type__vehicle_type_name__icontains=text) | Q(rfid_epc__icontains=text)
             | Q(current_branch__name__icontains=text)
         )
+    if params.get("category", "").isdigit():
+        vehicles = vehicles.filter(vehicle_type__category_id=int(params["category"]))
+    if params.get("vehicle", "").isdigit():
+        vehicles = vehicles.filter(pk=int(params["vehicle"]))
     if params.get("type", "").isdigit():
         vehicles = vehicles.filter(vehicle_type_id=int(params["type"]))
     if params.get("branch") == "none":
@@ -551,12 +557,22 @@ class VehicleListView(FleetScreenView):
                     "is_active": vehicle.is_active,
                 },
             })
+        # The Vehicle Number pick-list: every vehicle the user may see, by number.
+        picker = [{"id": v["id"], "name": v["vehicle_name"], "code": v["vehicle_code"]}
+                  for v in scoping.vehicles_for(self.request.user).order_by("vehicle_name", "pk")
+                  .values("id", "vehicle_name", "vehicle_code")]
+        chosen = self.request.GET.get("vehicle", "")
+        chosen_label = next((f"{v['name']} — {v['code']}" if v["code"] else v["name"]
+                             for v in picker if chosen.isdigit() and v["id"] == int(chosen)), "")
         context.update({
             "vehicles": rows,
+            "vehicle_picker": picker,
+            "vehicle_chosen_label": chosen_label,
             "page": page,
             "query": query.urlencode(),
             "params": self.request.GET,
-            "filtered": any(self.request.GET.get(k) for k in ("q", "type", "branch", "available", "status")),
+            "filtered": any(self.request.GET.get(k) for k in ("q", "category", "vehicle", "type", "branch",
+                                                                 "available", "status")),
             "save_url_vehicle": reverse("fleet-vehicle-save"),
             "delete_url_vehicle": reverse("fleet-vehicle-delete", args=[0]),
             "export_url_vehicle": reverse("fleet-vehicle-export"),
