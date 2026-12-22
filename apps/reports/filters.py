@@ -19,6 +19,9 @@ ID_FILTERS = {
     "cashier": "Cashier",
     "category": "Category",
     "vehicle_type": "Vehicle Type",
+    # One exact vehicle, picked by its number (client, 22 Dec 2026) -- unlike the
+    # free-text vehicle_no, it never matches look-alikes (KB 16 -> KB 160..169).
+    "vehicle": "Vehicle No",
     "card_type": "Card Type",
     "card_grade": "Card Grade",
     "asset_type": "Asset Type",
@@ -121,7 +124,8 @@ class Filters:
     @property
     def any_vehicle(self):
         """A filter that picks vehicles (Rent Details shows only those lines)."""
-        return bool(self.get("category") or self.get("vehicle_type") or self.get("vehicle_no"))
+        return bool(self.get("category") or self.get("vehicle_type") or self.get("vehicle")
+                    or self.get("vehicle_no"))
 
     def query(self):
         """The query string these filters came from, normalised."""

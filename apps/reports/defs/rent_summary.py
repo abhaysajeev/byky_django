@@ -46,8 +46,9 @@ class RentSummary(Report):
     # discount, and which vehicles -- a bill is kept when any of its vehicles
     # matches, and shows its whole amounts (as Consolidated). No customer or
     # order filters: Rent Details has those.
+    # Vehicle No (client, 22 Dec 2026) picks one vehicle: its share of each bill, as the others.
     filters = ("state", "branch", "cashier", "device", "payment_mode", "discount", "category",
-               "vehicle_type", "time_from", "time_to")
+               "vehicle_type", "vehicle", "time_from", "time_to")
     unit = ("branch-day", "branch-days")
     empty = "No orders were settled in this range."
     description = "Settled orders per day and branch, by state, with how they were paid."
