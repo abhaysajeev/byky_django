@@ -1208,6 +1208,9 @@ textarea.scr-mon-json { display: block; width: 100%; min-height: 420px; resize: 
 /* Dropdown filters in a server-filtered list's toolbar (Vehicle): the
    search box's height, sized to their longest option. */
 .scr-toolbar .scr-list-select { width: auto; min-width: 150px; max-width: 220px; height: 38px; }
+/* A search-combo used as a list filter (Vehicle list's Vehicle Number). */
+.scr-toolbar .scr-list-combo { min-width: 170px; max-width: 220px; }
+.scr-toolbar .scr-list-combo .scr-combo-input { height: 38px; }
 
 /* ── Rows that open in place (Attendance) ──────────────────────────────
    A parent row's chevron (data-scr-expand, byky-screen.js) shows the hidden

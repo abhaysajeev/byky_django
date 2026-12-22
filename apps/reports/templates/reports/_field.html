@@ -1,3 +1,14 @@
+{% if b.kind == "combo" %}
+{% comment %}A type-to-search pick-list (Vehicle No, client 22 Dec 2026): too many items for a
+dropdown. byky-reports.js filters #{{ b.json_id }} as you type; a pick fills the hidden input.{% endcomment %}
+<div class="rpt-field rpt-field-combo" data-rpt-combo data-source="{{ b.json_id }}">
+  <span class="rpt-label">{{ b.label }}</span>
+  <input class="rpt-input" type="search" value="{{ b.chosen }}" placeholder="Any" autocomplete="off" aria-label="{{ b.label }}" data-rpt-combo-input />
+  <div class="rpt-combo-list" role="listbox" hidden></div>
+  <input type="hidden" name="{{ b.key }}" value="{{ b.value }}" />
+  {{ b.options|json_script:b.json_id }}
+</div>
+{% else %}
 <label class="rpt-field rpt-field-{{ b.kind }}">
   <span class="rpt-label">{{ b.label }}</span>
   {% if b.kind == "text" %}
@@ -12,3 +23,4 @@
   </select>
   {% endif %}
 </label>
+{% endif %}

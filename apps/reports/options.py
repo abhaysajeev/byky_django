@@ -5,7 +5,7 @@ vehicle type's category, a card grade's card type)."""
 from apps.company.models import State
 from apps.company.scoping import branches_for, payment_modes_for
 from apps.discount.scoping import card_grades_for, card_types_for
-from apps.fleet.scoping import asset_types_for, categories_for, vehicle_types_for
+from apps.fleet.scoping import asset_types_for, categories_for, vehicle_types_for, vehicles_for
 from apps.portal.scoping import users_for
 from apps.reports.common import person
 
@@ -35,6 +35,10 @@ def options(user, keys):
     if "vehicle_type" in keys:
         out["vehicle_type"] = _items({"id": t.pk, "name": t.vehicle_type_name, "parent": t.category_id}
                                      for t in vehicle_types_for(user))
+    if "vehicle" in keys:
+        # The Vehicle No pick-list: number, with the code beside it (`sub`).
+        out["vehicle"] = _items({"id": v["id"], "name": v["vehicle_name"], "sub": v["vehicle_code"], "parent": None}
+                                for v in vehicles_for(user).values("id", "vehicle_name", "vehicle_code"))
     if "card_type" in keys:
         out["card_type"] = _items({"id": t.pk, "name": t.name, "parent": None} for t in card_types_for(user))
     if "card_grade" in keys:
