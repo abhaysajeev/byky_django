@@ -119,3 +119,36 @@ def test_export_needs_print(client_in, fleet):
     RolePermission.objects.filter(role=client_in.role, page__code="fleet.vehicle").update(can_print=False)
     assert client_in.get(EXPORT).status_code == 403
     assert "Export" not in client_in.get(URL).content.decode().split("scr-head-actions")[1].split("</div>")[0]
+
+
+# -- Category and Vehicle Number filters (client, 22 Dec 2026) ---------------------------
+
+
+def test_category_filter_lists_that_categorys_vehicles_and_narrows_types(client_in, world, fleet):
+    our = world["our"]
+    karts = masters.Category.objects.create(company=world["ours"], category_name="Karts")
+    masters.VehicleType.objects.filter(pk=fleet.pk).update(category=karts)
+
+    found = client_in.get(f"{URL}?category={karts.pk}")
+    body = found.content.decode()
+    assert {int(n.split()[1]) for n in names(found)} == {n for n in range(60) if n % 3 == 0}
+    assert f"{len([n for n in range(60) if n % 3 == 0])} vehicles" in body and "Clear</a>" in body
+    types = body.split('name="type"')[1].split("</select>")[0]
+    assert "Ours Chopper" in types and our["vehicle_type"].vehicle_type_name not in types
+    exported = export_rows(client_in.get(f"{EXPORT}?category={karts.pk}"))
+    assert len(exported) == 1 + len([n for n in range(60) if n % 3 == 0])
+    assert "60 vehicles" in client_in.get(f"{URL}?category=bogus").content.decode()   # ignored, as All
+
+
+def test_vehicle_number_picks_one_exact_vehicle(client_in, world, fleet):
+    v = Vehicle.objects.get(company=world["ours"], vehicle_code="V016")
+    found = client_in.get(f"{URL}?vehicle={v.pk}")
+    body = found.content.decode()
+    assert names(found) == ["Veh 16"] and "1 vehicle" in body              # not Veh 1, 160..
+    assert 'value="Veh 16 — V016"' in body and f'name="vehicle" value="{v.pk}"' in body
+    assert len(export_rows(client_in.get(f"{EXPORT}?vehicle={v.pk}"))) == 2
+    # The pick-list holds only our vehicles; another company's id finds nothing.
+    picker = re.search(r'id="vehicle-picker-data"[^>]*>(.*?)</script>', body, re.S).group(1)
+    assert "Veh 59" in picker and "Theirs" not in picker
+    theirs = Vehicle.objects.filter(company=world["theirs"]).first()
+    assert names(client_in.get(f"{URL}?vehicle={theirs.pk}")) == []

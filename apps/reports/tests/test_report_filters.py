@@ -108,6 +108,30 @@ def test_each_vehicles_share_adds_back_to_the_whole_bill(web, world, shop, settl
     assert whole["pay_cash"] == "100.000"                                    # no filter: as before
 
 
+def test_rent_summary_by_one_picked_vehicle(web, world, shop, settled):
+    """Vehicle No picks one exact vehicle (client, 22 Dec 2026): its share of the bill."""
+    def row(**filters):
+        rows = [r["cells"] for r in data(web, "rent-summary", **filters)["rows"] if r["kind"] == "data"]
+        return rows[0] if rows else None
+
+    dc, mo = row(vehicle=shop["dc02"].pk), row(vehicle=shop["mo41"].pk)
+    assert (dc["net"], mo["net"]) == ("50.000", "60.000")                    # 50 and 60 of 110
+    assert dc["pay_cash"] == "N.A"
+    assert row(vehicle=Vehicle.objects.get(vehicle_code="MO 42").pk) is None   # not on any settled bill
+    assert row(vehicle="KB 16")["pay_cash"] == "100.000"                     # not an id: ignored, as All
+
+
+def test_rent_summary_page_offers_the_vehicle_pick_list(web, world, shop, settled):
+    page = web.get("/reports/rent-summary/", {"vehicle": shop["dc02"].pk})
+    html = page.content.decode()
+    assert page.status_code == 200
+    assert 'id="rpt-opts-vehicle"' in html and "data-rpt-combo" in html
+    assert f'name="vehicle" value="{shop["dc02"].pk}"' in html
+    assert f'value="{shop["dc02"].vehicle_name} — {shop["dc02"].vehicle_code}"' in html
+    scope = data(web, "rent-summary", vehicle=shop["dc02"].pk)["scope"]
+    assert any(shop["dc02"].vehicle_name in part for part in scope)          # "Vehicle No : DC 02"
+
+
 def test_an_unknown_discount_type_is_all(web, settled):
     assert orders(data(web, "rent-summary", discount="bogus")) == 1
 

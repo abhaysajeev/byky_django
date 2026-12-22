@@ -53,9 +53,20 @@
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9490bb" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.6-3.6"></path></svg>
         <input type="text" name="q" value="{{ params.q }}" placeholder="Search identifier, code, name, type, RFID tag or branch" aria-label="Search vehicles" />
       </div>
+      {% comment %}Vehicle Number: pick one exact vehicle (client, 22 Dec 2026). The search-combo
+      (byky-screen.js) sets the hidden input; a pick submits the form.{% endcomment %}
+      <div class="scr-combo scr-list-combo" data-scr-combo="vehicle-filter" data-combo-source="vehicle-picker-data" data-combo-key="name" data-combo-sub="code" data-combo-value="id">
+        <input type="text" class="scr-input scr-combo-input" value="{{ vehicle_chosen_label }}" placeholder="Vehicle number" aria-label="Vehicle number" autocomplete="off" />
+        <div class="scr-combo-list" hidden></div>
+        <input type="hidden" name="vehicle" value="{{ params.vehicle }}" />
+      </div>
+      <select name="category" class="scr-input scr-list-select" aria-label="Vehicle category">
+        <option value="">All categories</option>
+        {% for c in vehicle_categories_list %}<option value="{{ c.id }}"{% if params.category == c.id|stringformat:"s" %} selected{% endif %}>{{ c.category_name }}</option>{% endfor %}
+      </select>
       <select name="type" class="scr-input scr-list-select" aria-label="Vehicle type">
         <option value="">All vehicle types</option>
-        {% for t in vehicle_types_list %}<option value="{{ t.id }}"{% if params.type == t.id|stringformat:"s" %} selected{% endif %}>{{ t.vehicle_type_name }}</option>{% endfor %}
+        {% for t in vehicle_types_list %}{% if not params.category or params.category == t.category_id|stringformat:"s" or params.type == t.id|stringformat:"s" %}<option value="{{ t.id }}"{% if params.type == t.id|stringformat:"s" %} selected{% endif %}>{{ t.vehicle_type_name }}</option>{% endif %}{% endfor %}
       </select>
       <select name="branch" class="scr-input scr-list-select" aria-label="Branch">
         <option value="">All branches</option>
@@ -142,4 +153,5 @@
 {% include "byky/partials/drawer.html" with save_url=save_url_vehicle spec=drawer_vehicle module_label="Inventory · Vehicle" %}
 {% include "byky/partials/confirm_modal.html" %}
 {% include "byky/partials/message_modal.html" %}
+{{ vehicle_picker|json_script:"vehicle-picker-data" }}
 {% endblock %}

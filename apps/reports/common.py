@@ -141,12 +141,15 @@ def discount(qs, f, invoice="invoice__"):
 
 
 def vehicle_q(f, prefix=""):
-    """The line filter: category, vehicle type, vehicle number -- on one line."""
+    """The line filter: category, vehicle type, the picked vehicle, vehicle
+    number -- on one line."""
     q = Q()
     if f.get("category"):
         q &= Q(**{f"{prefix}vehicle__vehicle_type__category_id": f.get("category")})
     if f.get("vehicle_type"):
         q &= Q(**{f"{prefix}vehicle__vehicle_type_id": f.get("vehicle_type")})
+    if f.get("vehicle"):
+        q &= Q(**{f"{prefix}vehicle_id": f.get("vehicle")})
     if f.get("vehicle_no"):
         text = f.get("vehicle_no")
         q &= (Q(**{f"{prefix}vehicle__vehicle_code__icontains": text})
