@@ -1282,8 +1282,7 @@ _SETTLE_ERRORS = (
     "overpaid", "refund_exceeds_received", "unknown_card_claim", "card_discount_revoked", "card_claim_not_approved",
     "unknown_card_discount",
     "unknown_discount_request", "discount_request_not_approved", "discount_mismatch",
-    "approved_discount_not_applied", "unknown_complimentary_request", "complimentary_request_not_approved",
-    "approved_complimentary_not_applied", "approved_card_discount_not_applied", "unknown_payment_mode",
+    "unknown_complimentary_request", "complimentary_request_not_approved", "unknown_payment_mode",
     "payment_id_used",
 )
 
@@ -1328,11 +1327,18 @@ off in all.
 Every other card-discount request on the order still pending, or approved but
 not applied, is cancelled.
 
-An order **with an approved card-discount request must apply a card
-discount**: settling without `card_discount` is
-`approved_card_discount_not_applied`, with `request_sync_id`,
-`card_discount_id` and `discount_percentage` in `data` -- e.g. another tablet
-at the station settling an order whose card discount was approved for the first.
+**An approval the bill leaves out does not stop the settle** (owner, 24 Dec
+2026) -- a card discount, a manager discount or a complimentary approved while
+the tablet was offline, or for another tablet. The bill is saved as sent and the
+approval is closed: a card-discount request becomes `cancelled`, a manager
+discount or complimentary `revoked` with `revoke_note` "Not applied: settled
+without it". There is **no error**, so when online read
+`card-discounts/approval/status` and `orders/requests/status` just before making
+the bill, and apply what is approved. The manager who approved it is told.
+
+A complimentary's approval revokes the order's card and manager discounts
+(`revoke_note` "Replaced by complimentary"). A bill the tablet already made with
+one of them is still **accepted**; a discount a manager revoked is not.
 
 **`manager_discount`** -- a manager's approved discount
 (`orders/requests`, kind `discount`):
@@ -1346,10 +1352,7 @@ approval (`discount_mismatch`, the expected figures in `data`):
 - an **amount** approval: leave `discount_percentage` out; `discount_amount` =
   the approved AED, or the `subtotal` if the bill is smaller (net 0).
 
-An order **with an approved manager discount must apply it**: settling without
-`manager_discount` (a card discount alone does not do) is
-`approved_discount_not_applied`, with `request_sync_id`, `discount_type` and
-`discount_value` in `data`. A request still pending at settle is closed.
+A request still pending at settle is closed.
 
 **`complimentary`** -- an approved complimentary ride (`orders/requests`, kind
 `complimentary`): `{request_sync_id}`. The **whole subtotal** is the discount:
@@ -1357,9 +1360,7 @@ send `net_amount` 0, `tax_amount` 0 and `rounding_adjustment` 0
 (`amount_mismatch`). Any advance taken goes back as **`refund`** entries in
 `payments`, so the bill ends paid 0 and the payment history keeps them. It must
 be this order's approved complimentary request
-(`unknown_complimentary_request`, `complimentary_request_not_approved`); an
-order approved as complimentary must settle with it
-(`approved_complimentary_not_applied`). The invoice prints as usual, marked
+(`unknown_complimentary_request`, `complimentary_request_not_approved`). The invoice prints as usual, marked
 COMPLIMENTARY.
 
 **`payments`** -- only the money actually taken: `settlement` for what the

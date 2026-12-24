@@ -26,6 +26,7 @@ from apps.rental.models import (
 from apps.rental.tests import test_order_api as orders
 from apps.rental.tests import test_order_settle as settles
 from apps.rental.tests.test_order_return import RETURN, back
+from apps.rental.views import _event_summary
 from core.enums import Channel
 from core.ids import uuid7
 from core.models import User
@@ -410,16 +411,34 @@ def test_the_settle_must_match_the_approval(client, token, manager, shop, booked
         "percent", "10.00", "10.00")
 
 
-def test_an_approved_discount_must_be_applied(client, token, manager, shop, booked):
-    request_id = approved(client, token, manager, booked, "amount", "15")
+def test_a_settle_without_the_approved_discount_is_saved_and_closes_it(client, token, manager, shop, booked):
+    """The tablet's bill is trusted (owner, 24 Dec 2026)."""
+    request_id = approved(client, token, manager, booked, "percent", "10")
     return_all(client, token, booked)
+    request_data = bill(booked, shop)
 
-    body = call(client, SETTLE, bill(booked, shop), token=token).json()
+    body = call(client, SETTLE, request_data, token=token).json()
 
-    assert body["code"] == "approved_discount_not_applied"
-    assert body["data"] == {"retry": False, "request_sync_id": request_id, "kind": "discount", "discount_type": "amount",
-                            "discount_value": "15.000"}
-    assert Order.objects.get(pk=booked["sync_id"]).status == OrderStatus.ACTIVE
+    assert body["code"] == "ok", body
+    order = Order.objects.get(pk=booked["sync_id"])
+    assert (order.status, order.net_amount, order.discount_amount) == (
+        OrderStatus.COMPLETED, Decimal("110.000"), Decimal("0.000"))
+    req = OrderRequest.objects.get(pk=request_id)
+    assert (req.status, req.revoke_note, req.revoked_by, req.applied_at) == (
+        OrderRequestStatus.REVOKED, "Not applied: settled without it", None, None)
+    event = order.events.get(action="settle")
+    assert event.detail["not_applied"] == ["Manager discount 10%"]
+    assert "approved but not applied: Manager discount 10%" in _event_summary(event)
+    # The tablet reads why in the status call, and a resend is a duplicate.
+    assert call(client, SETTLE, request_data, token=token).json()["code"] == "duplicate"
+
+
+def test_a_normal_settle_names_nothing_as_not_applied(client, token, shop, booked):
+    return_all(client, token, booked)
+    assert call(client, SETTLE, bill(booked, shop), token=token).json()["code"] == "ok"
+    event = Order.objects.get(pk=booked["sync_id"]).events.get(action="settle")
+    assert "not_applied" not in event.detail
+    assert "not applied" not in _event_summary(event)
 
 
 def test_a_revoked_or_unknown_request_cannot_be_applied(client, token, manager, shop, booked):
