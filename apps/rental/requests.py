@@ -1042,17 +1042,17 @@ def report_not_applied(claims, requests):
     labels = []
     for claim in claims:
         notifications.notify_not_applied(claim, Action.CANCELLED)
-        labels.append(f"Card discount {_percent(claim.discount_percent)}")
+        labels.append(f"Card discount {_percent_label(claim.discount_percent)}")
     for req in requests:
         notifications.notify_not_applied(req, Action.REVOKED)
         if req.kind == OrderRequestKind.COMPLIMENTARY:
             labels.append("Complimentary ride")
         elif req.discount_type == DiscountType.PERCENT:
-            labels.append(f"Manager discount {_percent(req.discount_value)}")
+            labels.append(f"Manager discount {_percent_label(req.discount_value)}")
         else:
             labels.append(f"Manager discount AED {money.fmt(req.discount_value)}")
     return labels
 
 
-def _percent(value):
+def _percent_label(value):
     return f"{Decimal(value).normalize():f}%"
