@@ -8,6 +8,7 @@ import pytest
 
 from apps.company.models import CompanyMoneySetting
 from apps.devices import services as devices_services
+from apps.rental.models import OrderEvent
 from apps.rental.tests import test_order_requests as rq
 from apps.rental.tests import test_order_settle as settles
 from apps.rental.tests.test_order_api import booking
@@ -96,8 +97,9 @@ def test_an_unapplied_discount_is_named_in_the_companys_decimals(client, token, 
 
     body = call(client, SETTLE, bill(booked, shop), token=token).json()
 
-    assert (body["code"], body["data"]["discount_value"]) == ("approved_discount_not_applied", "15.00")
-    assert "discount_amount 15.00)" in body["message"]
+    assert body["code"] == "ok", body
+    event = OrderEvent.objects.get(order_id=booked["sync_id"], action="settle")
+    assert event.detail["not_applied"] == ["Manager discount AED 15.00"]
 
 
 def test_a_mismatched_discount_is_named_in_the_companys_decimals(client, token, manager, shop, two_decimals,

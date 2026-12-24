@@ -235,9 +235,6 @@ ORDER_ERRORS = {
     "unknown_discount_request": (404, "That discount request is not on this order.", False),
     "discount_request_not_approved": (409, "That discount request is not approved.", False),
     "discount_mismatch": (400, "The discount is not the one approved.", False),
-    "approved_discount_not_applied": (409, "This order has an approved discount that must be applied.", False),
-    "approved_card_discount_not_applied": (409, "This order has an approved card discount that must be applied.",
-                                           False),
     # Complimentary and reprint requests.
     "complimentary_request_pending": (409, "A complimentary request is already waiting for this order.", False),
     "complimentary_approved": (409, "This order is already approved as complimentary.", False),
@@ -256,8 +253,6 @@ ORDER_ERRORS = {
     "request_used": (409, "That reprint has already been printed.", False),
     "unknown_complimentary_request": (404, "That complimentary request is not on this order.", False),
     "complimentary_request_not_approved": (409, "That complimentary request is not approved.", False),
-    "approved_complimentary_not_applied": (409, "This order is approved as complimentary and must settle "
-                                                "as complimentary.", False),
 }
 
 
@@ -1019,11 +1014,12 @@ def settle_order(session, values, request_data, reply_for):
     net is 0) -- or, alone, an approved complimentary ride (`complimentary`: the
     whole subtotal off, net 0, any advance refunded in `payments`). The manager
     discount and the complimentary are checked against the approval
-    (apps/rental/requests.py::check_at_settle), and every approval must be
-    applied. In one transaction: the card discount redeemed (and unused card
-    requests cancelled), the approval marked applied (and waiting requests
-    closed), the payments recorded, the order completed and the invoice
-    issued. A zero bill settles too.
+    (apps/rental/requests.py::check_at_settle). An approval the bill leaves out
+    does not stop it (owner, 24 Dec 2026): it is closed, named in the order's
+    history and pushed to the manager who approved it. In one transaction: the
+    card discount redeemed (and unused card requests cancelled), the approval
+    marked applied (and waiting requests closed), the payments recorded, the
+    order completed and the invoice issued. A zero bill settles too.
     """
     from apps.rental import requests as order_requests  # it imports this module
 
@@ -1072,15 +1068,9 @@ def settle_order(session, values, request_data, reply_for):
                 raise OrderRefused("rounding_mismatch", problem)
 
         approval = order_requests.check_at_settle(order, values)
-        if not card:
-            # An approved card discount is the customer's: a settle without it
-            # (e.g. from another tablet) is refused, not left to cancel it.
-            waiting = discount_services.approved_claim_unapplied(order)
-            if waiting is not None:
-                raise OrderRefused("approved_card_discount_not_applied", data={
-                    "request_sync_id": str(waiting.pk), "card_discount_id": waiting.card_discount_id,
-                    "discount_percentage": f"{Decimal(waiting.discount_percent):.2f}",
-                })
+        # An approval the bill leaves out does not stop it (owner, 24 Dec 2026):
+        # the bill is saved as sent and the approval closed. A free ride missed none.
+        missed_claims = [] if card or free else discount_services.approved_claims(order)
         claim = None
         if card:
             try:
@@ -1113,8 +1103,9 @@ def settle_order(session, values, request_data, reply_for):
         order.tax_amount, order.rounding_adjustment = values["tax_amount"], values["rounding_adjustment"]
         order.net_amount = values["net_amount"]
         # The approval records its own amount: the manager discount's, not the total.
-        order_requests.close_at_settle(order, approval, values["subtotal"] if free else manager_amount,
-                                       values["settled_at"], session.user)
+        unused = order_requests.close_at_settle(order, approval, values["subtotal"] if free else manager_amount,
+                                                values["settled_at"], session.user)
+        not_applied = order_requests.report_not_applied(missed_claims, [] if free else unused)
 
         order.discount_claim = claim
         single = card if not manager else manager if not card else None
@@ -1141,7 +1132,7 @@ def settle_order(session, values, request_data, reply_for):
             "action": OrderAction.SETTLE, "happened_at": values["settled_at"],
             "device": session.device, "user": session.user,
             "detail": {"net_amount": money.fmt(order.net_amount), "discount_amount": money.fmt(order.discount_amount),
-                       "payments": len(payments)},
+                       "payments": len(payments), **({"not_applied": not_applied} if not_applied else {})},
         }
         return order, event, reply_for(order)
 
