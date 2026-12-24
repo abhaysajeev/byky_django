@@ -895,6 +895,10 @@ class DiscountType(models.TextChoices):
     AMOUNT = "amount", "Amount (AED)"
 
 
+# The revoke note on a discount an approved complimentary replaced: taken back by
+# the system, not by a manager's own decision (owner, 13 Nov 2026).
+REPLACED_NOTE = "Replaced by complimentary"
+
 # A request that holds its order: waiting, or approved and not yet taken back.
 REQUEST_LIVE = (OrderRequestStatus.PENDING, OrderRequestStatus.APPROVED)
 
