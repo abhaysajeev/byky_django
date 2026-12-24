@@ -127,14 +127,19 @@ def test_a_complimentary_settles_at_net_zero_with_the_advance_refunded(client, t
         DiscountSource.COMPLIMENTARY, Decimal("0.000"), Decimal("110.000"))
 
 
-def test_an_approved_complimentary_must_settle_as_one(client, token, manager, shop, booked):
+def test_a_settle_without_the_approved_complimentary_is_saved_and_closes_it(client, token, manager, shop, booked):
     request_id = approved_free(client, token, manager, booked)
     return_all(client, token, booked)
 
     body = call(client, SETTLE, bill(booked, shop), token=token).json()
 
-    assert body["code"] == "approved_complimentary_not_applied"
-    assert (body["data"]["request_sync_id"], body["data"]["kind"]) == (request_id, "complimentary")
+    assert body["code"] == "ok", body
+    req = OrderRequest.objects.get(pk=request_id)
+    assert (req.status, req.revoke_note, req.revoked_by, req.applied_at) == (
+        OrderRequestStatus.REVOKED, "Not applied: settled without it", None, None)
+    order = Order.objects.get(pk=booked["sync_id"])
+    assert (order.net_amount, order.events.get(action="settle").detail["not_applied"]) == (
+        Decimal("110.000"), ["Complimentary ride"])
 
 
 def test_a_complimentary_bill_carries_no_vat_and_names_its_approval(client, token, manager, shop, booked):
