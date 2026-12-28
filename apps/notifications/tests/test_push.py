@@ -356,3 +356,37 @@ def test_the_push_token_call_is_in_the_docs(client, db):
     schema = client.get("/api/schema/").content.decode()
 
     assert "/api/v1/{app}/device/push-token" in schema
+
+
+# -- Settled without an approval (owner, 24 Dec 2026) -------------------------------------
+
+
+def settle_without(client, token, shop, booked):
+    requests_tests.return_all(client, token, booked)
+    body = call(client, requests_tests.SETTLE, requests_tests.bill(booked, shop), token=token).json()
+    assert body["code"] == "ok", body
+
+
+def test_the_approver_is_told_a_discount_was_not_applied(client, token, manager, shop, booked, signed_in):
+    requests_tests.approved(client, token, manager, booked)
+    Notification.objects.all().delete()
+
+    settle_without(client, token, shop, booked)
+
+    [row] = Notification.objects.all()          # the approver only: the till made the bill
+    assert (row.session, row.title, row.action, row.android_channel) == (
+        signed_in["meera"], "Discount not applied", "revoked", "approvals_new")
+    assert row.data["order_id"] == booked["sync_id"]
+
+
+def test_every_manager_is_told_when_the_approver_is_not_signed_in(client, token, manager, shop, booked, card,
+                                                                  signed_in):
+    make_claim(card, shop["ahmed"], status=ClaimStatus.APPROVED, when=timezone.now(),
+               order=requests_tests.Order.objects.get(pk=booked["sync_id"]),
+               decided_by=User.objects.get(username__iexact="OPR001"))
+    Notification.objects.all().delete()
+
+    settle_without(client, token, shop, booked)
+
+    assert [(row.session, row.title) for row in Notification.objects.all()] == [
+        (signed_in["meera"], "Card discount not applied")]

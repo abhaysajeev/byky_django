@@ -106,6 +106,19 @@ def _channel(action, audience):
     return AndroidChannel.APPROVALS_NEW
 
 
+def notify_not_applied(subject, action, *, now=None):
+    """An approval the tablet settled without (owner, 24 Dec 2026): the manager
+    who approved it is told, with sound -- the customer paid more than agreed.
+    Not signed in to the manager app: every manager of the company is."""
+    now = now or timezone.now()
+    sessions = recipients(Audience.MANAGER, subject.company_id, None, now=now)
+    own = list(push_sessions(now=now).filter(pk__in=sessions, user_id=subject.decided_by_id)
+               .values_list("pk", flat=True))
+    label = _describe(subject)[1]
+    return _write(subject, action, [(Audience.MANAGER, own or sessions, f"{label} not applied",
+                                     AndroidChannel.APPROVALS_NEW)], now)
+
+
 def recipients(audience, company_id, device_id, *, now=None):
     """The session ids a push for this audience goes to."""
     sessions = push_sessions(now=now)
@@ -124,17 +137,27 @@ def notify(subject, action, *, now=None):
     """Write the notifications for one change and queue them after commit.
     Returns the rows written."""
     now = now or timezone.now()
-    subject_type, label, branch, device_id, order_id, extra = _describe(subject)
+    _, label, _, device_id, _, _ = _describe(subject)
+    return _write(subject, action, [
+        (audience, recipients(audience, subject.company_id, device_id, now=now),
+         _title(label, action, audience), _channel(action, audience))
+        for audience in AUDIENCES[action]], now)
+
+
+def _write(subject, action, groups, now):
+    """One row per session of each (audience, session ids, title, Android
+    channel), queued after commit. Returns the rows."""
+    subject_type, _, branch, _, order_id, extra = _describe(subject)
     tag = f"{subject_type}:{subject.pk}"
     rows = []
-    for audience in AUDIENCES[action]:
-        for session_id in recipients(audience, subject.company_id, device_id, now=now):
+    for audience, session_ids, title, channel in groups:
+        for session_id in session_ids:
             pk = uuid7()
             rows.append(Notification(
                 id=pk, company_id=subject.company_id, subject_type=subject_type, subject_id=subject.pk,
                 action=action, audience=audience, session_id=session_id,
-                title=_title(label, action, audience), body=branch.name if branch else "",
-                tag=tag, android_channel=_channel(action, audience),
+                title=title, body=branch.name if branch else "",
+                tag=tag, android_channel=channel,
                 data={"notification_id": str(pk), "subject_type": subject_type, "subject_id": str(subject.pk),
                       "action": action, "order_id": str(order_id) if order_id else "",
                       "branch_id": str(branch.pk) if branch else "", **extra},

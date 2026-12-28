@@ -426,7 +426,9 @@ def _event_summary(event):
         return f"{str(detail.get('kind', '')).capitalize()} AED {detail.get('total')} · {detail.get('count')} entr" \
                f"{'y' if detail.get('count') == 1 else 'ies'}"
     if action == OrderAction.SETTLE:
-        return f"Net AED {detail.get('net_amount')} · discount AED {detail.get('discount_amount')}"
+        text = f"Net AED {detail.get('net_amount')} · discount AED {detail.get('discount_amount')}"
+        missed = detail.get("not_applied")           # approvals the tablet settled without
+        return f"{text} · approved but not applied: {', '.join(missed)}" if missed else text
     return ""
 
 

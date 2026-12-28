@@ -41,6 +41,7 @@ from apps.photos import services as photo_services
 from apps.rental import live, order_status, station_sync
 from apps.rental.counted import counts
 from apps.rental.models import (
+    REPLACED_NOTE,
     REQUEST_LIVE,
     DecisionChannel,
     DiscountType,
@@ -164,7 +165,8 @@ def complimentary_approved(order):
     return order.requests.filter(kind=OrderRequestKind.COMPLIMENTARY, status=OrderRequestStatus.APPROVED).exists()
 
 
-REPLACED_NOTE = "Replaced by complimentary"
+# The revoke note on an approval the tablet settled without (owner, 24 Dec 2026).
+NOT_APPLIED_NOTE = "Not applied: settled without it"
 
 
 def replace_with_complimentary(order, user, channel, now):
@@ -956,10 +958,6 @@ def expected_discount(req, subtotal):
     return "discount_amount", min(req.discount_value, subtotal)
 
 
-_NOT_APPLIED = {
-    OrderRequestKind.DISCOUNT: ("approved_discount_not_applied", "manager_discount"),
-    OrderRequestKind.COMPLIMENTARY: ("approved_complimentary_not_applied", "complimentary"),
-}
 _BLOCK_REFUSALS = {
     OrderRequestKind.DISCOUNT: ("unknown_discount_request", "discount_request_not_approved"),
     OrderRequestKind.COMPLIMENTARY: ("unknown_complimentary_request", "complimentary_request_not_approved"),
@@ -970,23 +968,14 @@ def check_at_settle(order, values):
     """The approved discount or complimentary the settle applies, or None.
 
     Refused when a block names a request that is not this order's approved one
-    of that kind, carries other figures than the approval, or is missing while
-    an approval waits. A complimentary bill carries no VAT."""
+    of that kind, or carries other figures than the approval. An approval the
+    settle leaves out does not stop it (owner, 24 Dec 2026: the tablet's bill is
+    trusted, it may have been offline when the manager approved) --
+    close_at_settle closes it. A discount a complimentary replaced still counts
+    as approved: the tablet may have billed it before it heard. A complimentary
+    bill carries no VAT."""
     blocks = {OrderRequestKind.DISCOUNT: values.get("manager_discount"),
               OrderRequestKind.COMPLIMENTARY: values.get("complimentary")}
-    approved = (order.requests.select_for_update()
-                .filter(kind__in=BILL_KINDS, status=OrderRequestStatus.APPROVED).first())
-    if approved is not None and not blocks[approved.kind]:
-        code, block = _NOT_APPLIED[approved.kind]
-        if approved.kind == OrderRequestKind.COMPLIMENTARY:
-            message = "This order is approved as complimentary: send it as complimentary (net 0)."
-        else:
-            field, value = expected_discount(approved, values["subtotal"])
-            message = f"This order has an approved discount: send it as {block} ({field} {_shown(field, value)})."
-        raise OrderRefused(code, message, data={
-            "request_sync_id": str(approved.pk), "kind": approved.kind,
-            "discount_type": approved.discount_type or None, "discount_value": _value(approved),
-        })
     kind = next((k for k, block in blocks.items() if block), None)
     if kind is None:
         return None
@@ -995,6 +984,10 @@ def check_at_settle(order, values):
     req = order.requests.select_for_update().filter(pk=block["request_sync_id"], kind=kind).first()
     if req is None:
         raise OrderRefused(unknown)
+    if _replaced(req):
+        req.status, req.revoked_by, req.revoked_channel = OrderRequestStatus.APPROVED, None, ""
+        req.revoked_at, req.revoke_note = None, ""
+        req.save()
     if req.status != OrderRequestStatus.APPROVED:
         raise OrderRefused(not_approved, f"That {req.get_kind_display().lower()} request is "
                                          f"{req.get_status_display().lower()}, not approved.")
@@ -1012,9 +1005,18 @@ def check_at_settle(order, values):
     return req
 
 
+def _replaced(req):
+    """Was this discount taken back only because a complimentary replaced it
+    (never a manager's own revoke), with no newer one in its place?"""
+    return (req.status == OrderRequestStatus.REVOKED and req.revoke_note == REPLACED_NOTE
+            and not req.order.requests.filter(kind=req.kind, status__in=REQUEST_LIVE).exists())
+
+
 def close_at_settle(order, applied, amount, at, user):
-    """The settle went through: the applied approval records the amount, and a
-    request still waiting is closed."""
+    """The settle went through: the applied approval records the amount, a
+    request still waiting is closed, and an approval the bill did not use is
+    revoked (NOT_APPLIED_NOTE; no manager took it back, so no revoked_by).
+    Returns those unused approvals."""
     if applied is not None:
         applied.applied_amount, applied.applied_at, applied.modified_by = amount, at, user
         applied.save(update_fields=["applied_amount", "applied_at", "modified_by", "modified_on"])
@@ -1022,3 +1024,35 @@ def close_at_settle(order, applied, amount, at, user):
     closing = list(waiting.select_related("branch"))
     waiting.update(status=OrderRequestStatus.CLOSED, closed_at=at, modified_on=timezone.now())
     notifications.notify_all(closing, Action.CLOSED)
+
+    unused = order.requests.filter(kind__in=BILL_KINDS, status=OrderRequestStatus.APPROVED)
+    if applied is not None:
+        unused = unused.exclude(pk=applied.pk)
+    unused = list(unused.select_related("branch"))
+    for req in unused:
+        req.status, req.revoked_at, req.revoke_note = OrderRequestStatus.REVOKED, timezone.now(), NOT_APPLIED_NOTE
+        req.modified_by = user
+        req.save()
+    return unused
+
+
+def report_not_applied(claims, requests):
+    """Approvals a bill was settled without: tell the manager who approved each
+    one, and return their names for the order's history."""
+    labels = []
+    for claim in claims:
+        notifications.notify_not_applied(claim, Action.CANCELLED)
+        labels.append(f"Card discount {_percent_label(claim.discount_percent)}")
+    for req in requests:
+        notifications.notify_not_applied(req, Action.REVOKED)
+        if req.kind == OrderRequestKind.COMPLIMENTARY:
+            labels.append("Complimentary ride")
+        elif req.discount_type == DiscountType.PERCENT:
+            labels.append(f"Manager discount {_percent_label(req.discount_value)}")
+        else:
+            labels.append(f"Manager discount AED {money.fmt(req.discount_value)}")
+    return labels
+
+
+def _percent_label(value):
+    return f"{Decimal(value).normalize():f}%"

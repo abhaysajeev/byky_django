@@ -200,18 +200,68 @@ def test_a_card_and_a_manager_discount_go_on_one_bill(client, token, manager, sh
     assert [line["label"] for line in discount_lines(invoice)] == ["Card Discount", "Manager Discount"]
 
 
-def test_both_approved_means_both_on_the_bill(client, token, manager, shop, booked, card):
+@pytest.mark.parametrize("sent", ["card_discount", "manager_discount"])
+def test_of_two_approved_the_one_left_out_is_closed(client, token, manager, shop, booked, card, sent):
+    """Owner, 24 Dec 2026: the bill is taken with the one the tablet applied."""
     manager_id = approved(client, token, manager, booked)
     claim = card_claim(card, shop, booked)
     return_all(client, token, booked)
 
-    only_manager = bill(booked, shop, tax_amount="4.714", net_amount="99.000", payments=refund(shop, "1.000"),
-                        manager_discount=both(claim, manager_id)["manager_discount"])
-    assert call(client, SETTLE, only_manager, token=token).json()["code"] == "approved_card_discount_not_applied"
+    body = call(client, SETTLE, bill(booked, shop, tax_amount="4.714", net_amount="99.000",
+                                     payments=refund(shop, "1.000"), **{sent: both(claim, manager_id)[sent]}),
+                token=token).json()
 
-    only_card = bill(booked, shop, tax_amount="4.714", net_amount="99.000", payments=refund(shop, "1.000"),
-                     card_discount=both(claim, manager_id)["card_discount"])
-    assert call(client, SETTLE, only_card, token=token).json()["code"] == "approved_discount_not_applied"
+    assert body["code"] == "ok", body
+    claim.refresh_from_db()
+    statuses = (claim.status, OrderRequest.objects.get(pk=manager_id).status)
+    missed = order_of(booked).events.get(action="settle").detail["not_applied"]
+    if sent == "card_discount":
+        assert statuses == (ClaimStatus.REDEEMED, OrderRequestStatus.REVOKED)
+        assert missed == ["Manager discount 10%"]
+    else:
+        assert statuses == (ClaimStatus.CANCELLED, OrderRequestStatus.APPROVED)
+        assert missed == ["Card discount 10%"]
+
+
+def test_a_bill_with_the_discounts_a_complimentary_replaced_stands(client, token, manager, shop, booked, card):
+    """The tablet billed both discounts offline; the ride was then approved as
+    complimentary, which revoked them. The printed bill is taken (24 Dec 2026)."""
+    manager_id = approved(client, token, manager, booked)
+    claim = card_claim(card, shop, booked)
+    free_id = free_approved(client, token, manager, booked)
+    return_all(client, token, booked)
+
+    body = call(client, SETTLE, bill(booked, shop, tax_amount="4.190", net_amount="88.000",
+                                     payments=refund(shop, "12.000"), **both(claim, manager_id)), token=token).json()
+
+    assert body["code"] == "ok", body
+    claim.refresh_from_db()
+    assert (claim.status, claim.revoked_at, claim.revoke_note) == (ClaimStatus.REDEEMED, None, "")
+    discount = OrderRequest.objects.get(pk=manager_id)
+    assert (discount.status, discount.applied_amount) == (OrderRequestStatus.APPROVED, Decimal("11.000"))
+    free = OrderRequest.objects.get(pk=free_id)
+    assert (free.status, free.revoke_note) == (OrderRequestStatus.REVOKED, "Not applied: settled without it")
+    order = order_of(booked)
+    assert (order.net_amount, order.events.get(action="settle").detail["not_applied"]) == (
+        Decimal("88.000"), ["Complimentary ride"])
+
+
+def test_a_refused_settle_leaves_the_replaced_discount_revoked(client, token, manager, shop, booked):
+    """Nothing is kept from a settle that fails later on."""
+    manager_id = approved(client, token, manager, booked)
+    free_id = free_approved(client, token, manager, booked)
+    return_all(client, token, booked)
+
+    body = call(client, SETTLE, bill(booked, shop, tax_amount="4.714", net_amount="99.000", payments=[],
+                                     manager_discount=both_manager(manager_id)), token=token).json()
+
+    assert body["code"] == "overpaid", body
+    assert OrderRequest.objects.get(pk=manager_id).status == OrderRequestStatus.REVOKED
+    assert OrderRequest.objects.get(pk=free_id).status == OrderRequestStatus.APPROVED
+
+
+def both_manager(manager_id):
+    return {"request_sync_id": manager_id, "discount_percentage": "10.00", "discount_amount": "11.000"}
 
 
 def test_discounts_above_the_subtotal_make_the_bill_net_zero(client, token, manager, shop, booked, card):

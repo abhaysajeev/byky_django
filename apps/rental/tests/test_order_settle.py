@@ -377,29 +377,23 @@ def test_a_revoked_approval_is_refused_at_settle(client, world, token, shop, gra
     assert_nothing_settled(returned)
 
 
-def test_an_approved_card_discount_must_be_applied(client, world, token, shop, grade, returned):
-    """Another tablet settling without the card discount approved for the
-    first is refused, with the claim to apply -- the claim is not cancelled."""
+def test_a_settle_without_the_approved_card_discount_is_saved_and_closes_it(client, world, token, shop, grade,
+                                                                           returned):
+    """The tablet's bill is trusted (owner, 24 Dec 2026): approved while it was
+    offline, or for another tablet, the discount is cancelled, never redeemed."""
     approval = make_discount(grade, requires_approval=True)
     claim = make_claim(approval, shop["ahmed"], status=ClaimStatus.APPROVED,
                        order=Order.objects.get(pk=returned["sync_id"]), when=timezone.now())
 
     body = settle(client, token, bill(returned, shop))
 
-    assert body["code"] == "approved_card_discount_not_applied", body
-    assert {k: body["data"][k] for k in ("request_sync_id", "card_discount_id", "discount_percentage")} == {
-        "request_sync_id": str(claim.pk), "card_discount_id": approval.pk, "discount_percentage": "10.00"}
+    assert body["code"] == "ok", body
     claim.refresh_from_db()
-    assert claim.status == ClaimStatus.APPROVED
-    assert_nothing_settled(returned)
-
-    request_data = bill(returned, shop, net_amount="104.50",
-                        card_discount={"request_sync_id": str(claim.pk), "discount_percentage": "5.00",
-                                       "discount_amount": "5.50"})
-    request_data["payments"][0]["amount"] = "4.50"
-    assert settle(client, token, request_data)["code"] == "ok"
-    claim.refresh_from_db()
-    assert claim.status == ClaimStatus.REDEEMED
+    assert (claim.status, claim.redeemed_at) == (ClaimStatus.CANCELLED, None)
+    order = Order.objects.get(pk=returned["sync_id"])
+    assert (order.status, order.net_amount, order.discount_claim_id) == ("completed", Decimal("110.000"), None)
+    event = order.events.get(action="settle")
+    assert event.detail["not_applied"] == ["Card discount 10%"]
 
 
 def test_a_pending_card_discount_does_not_hold_the_settle(client, world, token, shop, grade, returned):

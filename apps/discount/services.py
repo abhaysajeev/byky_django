@@ -35,6 +35,7 @@ from apps.photos.models import PhotoPurpose
 from apps.rental import station_sync
 from apps.rental.counted import counted
 from apps.rental.models import (
+    REPLACED_NOTE,
     Customer,
     DecisionChannel,
     Order,
@@ -565,7 +566,12 @@ def redeem_for_order(session, order, discount, *, at, bill_amount, net_amount):
         if claim is None:
             raise RedeemRefused("unknown_card_claim")
         if claim.status == ClaimStatus.REVOKED:
-            raise RedeemRefused("card_discount_revoked")
+            if claim.revoke_note != REPLACED_NOTE:
+                raise RedeemRefused("card_discount_revoked")
+            # Only a complimentary replaced it, and the tablet billed it before
+            # it heard (owner, 24 Dec 2026): the bill stands.
+            claim.status, claim.revoked_by, claim.revoked_channel = ClaimStatus.APPROVED, None, ""
+            claim.revoked_at, claim.revoke_note = None, ""
         if claim.status != ClaimStatus.APPROVED:
             raise RedeemRefused("card_claim_not_approved")
         for field, value in figures.items():
@@ -594,14 +600,15 @@ def redeem_for_order(session, order, discount, *, at, bill_amount, net_amount):
     return claim
 
 
-def approved_claim_unapplied(order):
-    """The order's approved card-discount claim, or None -- for a settle that
-    carries no card discount. The order's live claims are locked, so a claim
-    approved while this settle runs waits for it (then finds it billed)."""
-    live = list(CardDiscountClaim.objects.select_for_update()
+def approved_claims(order):
+    """The order's approved card-discount claims -- the ones a settle without a
+    card discount leaves unused (it then cancels them). The order's live claims
+    are locked, so a claim approved while this settle runs waits for it (then
+    finds it billed)."""
+    live = list(CardDiscountClaim.objects.select_for_update(of=("self",)).select_related("branch")
                 .filter(order=order, status__in=[ClaimStatus.PENDING, ClaimStatus.APPROVED])
                 .order_by("-decided_at", "-created_on"))
-    return next((claim for claim in live if claim.status == ClaimStatus.APPROVED), None)
+    return [claim for claim in live if claim.status == ClaimStatus.APPROVED]
 
 
 def cancel_unused_for_order(order, *, keep=None, now=None):
