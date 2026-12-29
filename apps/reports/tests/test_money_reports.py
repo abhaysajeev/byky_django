@@ -18,7 +18,7 @@ from apps.company.models import PaymentMode
 from apps.fleet.models import Vehicle
 from apps.portal.models import RolePermission
 from apps.rental import credit_notes
-from apps.rental.models import DiscountSource, Invoice, Order, OrderStatus
+from apps.rental.models import DiscountSource, Invoice, Order, OrderStatus, Payment
 from apps.rental.tests import test_manager_reports as mr
 from apps.rental.tests import test_order_requests as rq
 from apps.reports import views
@@ -183,6 +183,18 @@ def test_rent_details_shares_add_back_to_the_whole_order(web, settled):
                 "pay_cash", "pay_card", "pay_tap", "pay_upi"):
         assert Decimal(mo[key]) + Decimal(dc[key]) == Decimal(whole[key]), key
     assert whole["pay_cash"] == "100.000"
+
+
+def test_a_cancelled_orders_payments_stay_out_of_a_vehicles_share(web, mixed):
+    """MO 41 was on the settled 231 and the cancelled 233, both paid: only 231's share counts."""
+    assert Payment.objects.filter(order__status=OrderStatus.CANCELLED).exists()
+
+    d = data(web, "rent-details", vehicle_no="MO 41")
+
+    paid = {c["order_no"][-3:]: [Decimal(c[k]) for k in ("pay_cash", "pay_card")] for c in cells(d)}
+    assert paid == {"231": [Decimal("54.545"), Decimal("5.455")], "233": [0, 0]}
+    total = d["rows"][-1]["cells"]
+    assert (total["pay_cash"], total["pay_card"], total["collected"]) == ("54.545", "5.455", "60.000")
 
 
 def test_the_export_writes_the_payments_share_under_a_vehicle_filter(web, settled):
