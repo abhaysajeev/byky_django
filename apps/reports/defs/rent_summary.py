@@ -44,7 +44,7 @@ class RentSummary(Report):
     page_code = "reports.rent_summary"
     # Filters (client, 22 and 24 Nov 2026): who, which tablet, how paid, which
     # discount, and which vehicles -- a bill is kept when any of its vehicles
-    # matches, and shows its whole amounts (as Consolidated). No customer or
+    # matches, and shows those vehicles' share of it (as Consolidated). No customer or
     # order filters: Rent Details has those.
     # Vehicle No (client, 22 Dec 2026) picks one vehicle: its share of each bill, as the others.
     filters = ("state", "branch", "cashier", "device", "payment_mode", "discount", "category",
@@ -88,10 +88,12 @@ class RentSummary(Report):
                 share = shares[invoice.order_id]
                 g["net"] += share.of(invoice.net_amount)
                 g["credit"] += share.of(credit)
-                continue
-            g["net"] += invoice.net_amount
-            g["credit"] += credit
-            for k, v in paid[invoice.order_id].items():
+                modes = share.of_modes(paid[invoice.order_id])
+            else:
+                g["net"] += invoice.net_amount
+                g["credit"] += credit
+                modes = paid[invoice.order_id]
+            for k, v in modes.items():
                 g[k] += v
 
         with_other = any(g["other"] for g in groups.values())
@@ -113,7 +115,7 @@ class RentSummary(Report):
                 g = groups[key]
                 block.append(Row({"date": key[1], "state": state, "branch": key[2], "orders": g["orders"],
                                   "net": g["net"], "credit": g["credit"], "actual": g["net"] - g["credit"],
-                                  **(common.pay_na() if shares is not None else common.pay_cells(g))}))
+                                  **common.pay_cells(g)}))
             rows += block
             rows.append(Row(total_of(block, columns), TOTAL, label="TOTAL"))
             data += block

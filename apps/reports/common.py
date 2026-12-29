@@ -164,9 +164,7 @@ def vehicle_q(f, prefix=""):
 # shows the matching vehicles' share of each bill, not the whole bill. Only the
 # fare is stored per vehicle; the discount, VAT, rounding, credit notes and what
 # was paid belong to the whole bill, so each is split over the bill's billed
-# lines by fare. Payments by mode are not split: they show N.A.
-
-NA = "N.A"
+# lines by fare -- payments by mode too (client, 29 Dec 2026; N.A before).
 
 
 class Share:
@@ -197,6 +195,15 @@ class Share:
             parts[i] += self.unit
         return sign * sum((p for p, m in zip(parts, self.matching, strict=True) if m), ZERO)
 
+    def of_modes(self, paid):
+        """{bucket: amount} split the same way. Each mode is rounded on its own,
+        so the largest takes what is left of the split total: the modes always
+        add up to the vehicles' share of what was collected."""
+        parts = {key: self.of(amount) for key, amount in paid.items()}
+        largest = max(paid, key=lambda key: abs(paid[key]))
+        parts[largest] += self.of(sum(paid.values(), ZERO)) - sum(parts.values(), ZERO)
+        return parts
+
 
 def fare_shares(order_ids, f, places):
     """{order_id: Share} for the vehicle filter in `f`. The weights are the
@@ -216,11 +223,6 @@ def fare_shares(order_ids, f, places):
     for order_id, items in lines.items():
         shares[order_id] = Share([w for w, _ in items], [m for _, m in items], places)
     return shares
-
-
-def pay_na():
-    """The payment cells under a vehicle filter: a payment is not split by vehicle."""
-    return {f"pay_{key}": NA for key in PAY_KEYS}
 
 
 # -- Payments by mode ----------------------------------------------------------------
