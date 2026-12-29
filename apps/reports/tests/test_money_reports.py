@@ -155,7 +155,7 @@ def test_rent_details_shows_the_bill_once_and_each_vehicle(web, settled):
 
 def test_a_vehicle_filter_shows_the_matching_lines_and_their_share_of_the_bill(web, world, shop, settled):
     """Owner, 17 Dec 2026: DC 02 is 50.000 of the bill's 110.000 fare, so its
-    order shows 50/110 of every amount; payments by mode are N.A; no note."""
+    order shows 50/110 of every amount; payments by mode too (client, 29 Dec 2026); no note."""
     Vehicle.objects.filter(pk=shop["dc02"].pk).update(vehicle_type=world["berg"])
 
     d = data(web, "rent-details", vehicle_type=world["berg"].pk)
@@ -165,10 +165,10 @@ def test_a_vehicle_filter_shows_the_matching_lines_and_their_share_of_the_bill(w
     assert [ln["vehicle_no"] for ln in order["lines"]] == ["DC 02"]
     assert (c["initial"], c["net"], c["collected"], c["balance"]) == ("50.000", "50.000", "50.000", "0.000")
     assert (c["tax"], c["bill"], c["actual"]) == ("2.382", "47.618", "50.000")
-    assert (c["pay_cash"], c["pay_card"], c["refs"]) == ("N.A", "N.A", "4421")
+    assert (c["pay_cash"], c["pay_card"], c["refs"]) == ("45.455", "4.545", "4421")
     total = d["rows"][-1]["cells"]
     assert (total["total_fare"], total["net"], total["collected"], total["pay_cash"]) == (
-        "50.000", "50.000", "50.000", "N.A")
+        "50.000", "50.000", "50.000", "45.455")
     assert [k["value"] for k in d["kpis"]][1:4] == ["50.000", "50.000", "50.000"]
     assert d["note"] == ""
     assert data(web, "rent-details", vehicle_no="MO 4")["count"] == 1
@@ -179,17 +179,18 @@ def test_rent_details_shares_add_back_to_the_whole_order(web, settled):
     whole = cells(data(web, "rent-details"))[0]
     mo, dc = (cells(data(web, "rent-details", vehicle_no=no))[0] for no in ("MO 41", "DC 02"))
 
-    for key in ("initial", "collected", "balance", "rounding", "tax", "net", "credit", "actual", "bill"):
+    for key in ("initial", "collected", "balance", "rounding", "tax", "net", "credit", "actual", "bill",
+                "pay_cash", "pay_card", "pay_tap", "pay_upi"):
         assert Decimal(mo[key]) + Decimal(dc[key]) == Decimal(whole[key]), key
     assert whole["pay_cash"] == "100.000"
 
 
-def test_the_export_writes_na_for_payments_under_a_vehicle_filter(web, settled):
+def test_the_export_writes_the_payments_share_under_a_vehicle_filter(web, settled):
     response = web.get("/reports/rent-details/export/", {**DAY, "vehicle_no": "DC 02"})
     sheet = openpyxl.load_workbook(io.BytesIO(response.content)).active
     values = [cell for row in sheet.iter_rows(values_only=True) for cell in row]
 
-    assert "N.A" in values and 50 in values
+    assert "N.A" not in values and 50 in values and 45.455 in values
 
 
 @pytest.mark.parametrize(("status", "found"), [
