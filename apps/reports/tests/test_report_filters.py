@@ -68,13 +68,29 @@ def test_a_share_split_adds_back_to_the_amount_to_the_fils(amount):
     assert Share(weights, [True, True, True], 3).of(amount) == amount
 
 
+def test_split_modes_add_up_to_the_collected_share_and_back_to_each_mode():
+    """Three bikes, 100 paid as 33.34 / 33.33 / 33.33 at 2 decimals: rounding each
+    mode on its own would drift a fils from the bike's collected share."""
+    paid = {"cash": Decimal("33.34"), "card": Decimal("33.33"), "tap": Decimal("33.33"), "upi": Decimal(0),
+            "other": Decimal(0)}
+    bikes = [Share([Decimal(1)] * 3, [i == n for i in range(3)], 2) for n in range(3)]
+    parts = [b.of_modes(paid) for b in bikes]
+    for bike, part in zip(bikes, parts, strict=True):
+        assert sum(part.values()) == bike.of(Decimal("100.00"))
+    for mode, amount in paid.items():
+        assert sum(p[mode] for p in parts) == amount
+    # card in, cash back: each keeps its own column and sign
+    assert bikes[0].of_modes({"cash": Decimal("-6"), "card": Decimal("30")}) == {"cash": Decimal("-2"),
+                                                                                "card": Decimal("10")}
+
+
 def test_a_share_with_no_fare_splits_equally_and_no_match_is_zero():
     assert Share([Decimal(0), Decimal(0)], [True, False], 3).of(Decimal("10.000")) == Decimal("5.000")
     assert Share([Decimal(60)], [False], 3).of(Decimal("10.000")) == Decimal("0.000")
     assert Share([], [], 3).of(Decimal("10.000")) == Decimal("0.000")
 
 
-def test_rent_summary_by_vehicle_shows_its_share_and_no_payment_modes(web, world, shop, settled):
+def test_rent_summary_by_vehicle_shows_its_share_and_the_payment_modes(web, world, shop, settled):
     Vehicle.objects.filter(pk=shop["dc02"].pk).update(vehicle_type=world["berg"])
 
     picked = data(web, "rent-summary", vehicle_type=world["berg"].pk)
@@ -82,9 +98,10 @@ def test_rent_summary_by_vehicle_shows_its_share_and_no_payment_modes(web, world
     assert orders(picked) == 1
     [row] = [r["cells"] for r in picked["rows"] if r["kind"] == "data"]
     assert (row["net"], row["credit"], row["actual"]) == ("50.000", "0.000", "50.000")       # 50 of 110
-    assert {row[k] for k in ("pay_cash", "pay_card", "pay_tap", "pay_upi")} == {"N.A"}
+    # 100 cash + 10 card, by 50 of 110 (client, 29 Dec 2026)
+    assert [row[k] for k in ("pay_cash", "pay_card", "pay_tap", "pay_upi")] == ["45.455", "4.545", "0.000", "0.000"]
     grand = picked["rows"][-1]["cells"]
-    assert (grand["net"], grand["pay_cash"]) == ("50.000", "N.A")
+    assert (grand["net"], grand["pay_cash"]) == ("50.000", "45.455")
     assert "pay_other" not in [c["key"] for c in picked["columns"]]
     assert picked["note"] == ""
     assert orders(data(web, "rent-summary", category=world["berg"].category_id)) == 1
@@ -103,7 +120,7 @@ def test_each_vehicles_share_adds_back_to_the_whole_bill(web, world, shop, settl
 
     dc, mo, whole = row(vehicle_type=world["berg"].pk), row(vehicle_type=mo41), row()
     assert (dc["credit"], mo["credit"]) == ("9.091", "10.909")              # 20 by 50 : 60, to the fils
-    for key in ("net", "credit", "actual"):
+    for key in ("net", "credit", "actual", "pay_cash", "pay_card"):
         assert Decimal(dc[key]) + Decimal(mo[key]) == Decimal(whole[key]), key
     assert whole["pay_cash"] == "100.000"                                    # no filter: as before
 
@@ -116,7 +133,7 @@ def test_rent_summary_by_one_picked_vehicle(web, world, shop, settled):
 
     dc, mo = row(vehicle=shop["dc02"].pk), row(vehicle=shop["mo41"].pk)
     assert (dc["net"], mo["net"]) == ("50.000", "60.000")                    # 50 and 60 of 110
-    assert dc["pay_cash"] == "N.A"
+    assert (dc["pay_cash"], mo["pay_cash"]) == ("45.455", "54.545")
     assert row(vehicle=Vehicle.objects.get(vehicle_code="MO 42").pk) is None   # not on any settled bill
     assert row(vehicle="KB 16")["pay_cash"] == "100.000"                     # not an id: ignored, as All
 
@@ -164,17 +181,16 @@ def test_consolidated_by_vehicle_type_shows_its_share_of_the_settled_bill(web, w
 
     def money_cells(**filters):
         rows = [r["cells"] for r in data(web, "consolidated", **filters)["rows"] if r["kind"] == "data"]
-        return {k: sum(Decimal(r[k]) for r in rows) for k in ("bill", "tax", "net", "actual")}, rows
+        return {k: sum(Decimal(r[k]) for r in rows) for k in ("bill", "tax", "net", "actual", "pay_cash", "pay_card")}
 
-    dc, dc_rows = money_cells(vehicle_type=world["berg"].pk)
-    mo, _ = money_cells(vehicle_type=mo41)
-    whole, whole_rows = money_cells()
+    dc = money_cells(vehicle_type=world["berg"].pk)
+    mo = money_cells(vehicle_type=mo41)
+    whole = money_cells()
 
     assert (dc["net"], dc["tax"], dc["bill"]) == (Decimal("50.000"), Decimal("2.382"), Decimal("47.618"))
     for key in dc:
         assert dc[key] + mo[key] == whole[key], key
-    assert {r["pay_cash"] for r in dc_rows} == {"N.A"}
-    assert "N.A" not in {r["pay_cash"] for r in whole_rows}
+    assert (dc["pay_cash"], dc["pay_card"]) == (Decimal("45.455"), Decimal("4.545"))
 
 
 def test_the_filters_in_each_bar(web, settled):

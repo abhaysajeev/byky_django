@@ -11,8 +11,8 @@ Rules agreed with the owner (29 Oct 2026):
   are order columns, not vehicle ones.
 - With a category, vehicle type or vehicle number filter, an order is listed
   when any of its lines matches and only the matching lines are shown. Its
-  amounts are the matching vehicles' share of the bill, by fare, and its
-  payments by mode show N.A (owner, 17 Dec 2026; common.fare_shares).
+  amounts are the matching vehicles' share of the bill, by fare (owner, 17 Dec
+  2026), its payments by mode too (client, 29 Dec 2026; common.fare_shares).
 - A line's Initial and Total Fare are shown for billed lines only (out now, or
   back); a replaced, removed or cancelled line is not billed and shows a dash,
   so the fares add up to the order's Initial Order Amount.
@@ -256,7 +256,7 @@ class RentDetails(Report):
 
     def _row(self, order, ctx, paid, refs, credit, share=None):
         """One order's block. `share`: a vehicle filter's Share of this order --
-        its amounts are then the matching vehicles' part, payments N.A."""
+        its amounts are then the matching vehicles' part, payments too."""
         invoice = getattr(order, "invoice", None)
         settled = order.status == OrderStatus.COMPLETED and invoice is not None
         source = invoice.discount_source if settled else ""
@@ -275,7 +275,7 @@ class RentDetails(Report):
             "phone": order.customer_mobile,
             "tax_pct": order.tax_percentage if settled else None,
             **_money(order, invoice, credit, share, initial),
-            **(common.pay_na() if share is not None else common.pay_cells(paid)),
+            **common.pay_cells(share.of_modes(paid) if share is not None else paid),
             "refs": refs or None,
             "card_type": claim.card_type.name if claim else None,
             "card_grade": claim.card_grade.name if claim else None,
@@ -303,17 +303,21 @@ class RentDetails(Report):
         ids = [o.pk for o in listed]
         shares = common.fare_shares(ids, ctx.f, ctx.places)
         credited = common.credit_notes_by_order(ids)
+        paid = common.payments_by_order(ids)
         out = dict.fromkeys(_MONEY_KEYS, ZERO)
+        modes = dict.fromkeys(common.PAY_KEYS, ZERO)
         for order in listed:
             initial = sum((i.base_fare or ZERO for i in order.shown if i.status in common.BILLING), ZERO)
             cells = _money(order, getattr(order, "invoice", None), credited.get(order.pk) or ZERO,
                            shares[order.pk], initial)
             for key in _MONEY_KEYS:
                 out[key] += cells[key] or ZERO
+            for key, amount in shares[order.pk].of_modes(paid[order.pk]).items():
+                modes[key] += amount
         fares = counted(shown_lines.filter(status__in=common.BILLING)).aggregate(
             initial_fare=Coalesce(Sum("base_fare"), ZERO, output_field=_DEC),
             total_fare=Coalesce(Sum("total_amount"), ZERO, output_field=_DEC))
-        return {**out, **common.pay_na(), "pay_other": ZERO, **fares,
+        return {**out, **common.pay_cells(modes), **fares,
                 "_vehicles": shown_lines.aggregate(n=Count("pk"))["n"]}
 
     def _totals(self, orders, ids, shown_lines):
