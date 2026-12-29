@@ -126,14 +126,16 @@ class Consolidated(Report):
                 g["rounding"] += share.of(invoice.rounding_adjustment)
                 g["net"] += net
                 g["credit"] += share.of(credit)
-                continue
-            g["bill"] += invoice.net_amount - invoice.tax_amount
-            g["tax"] += invoice.tax_amount
-            g["discount"] += invoice.discount_amount
-            g["rounding"] += invoice.rounding_adjustment
-            g["net"] += invoice.net_amount
-            g["credit"] += credit
-            for k, v in paid[order.pk].items():
+                modes = share.of_modes(paid[order.pk])
+            else:
+                g["bill"] += invoice.net_amount - invoice.tax_amount
+                g["tax"] += invoice.tax_amount
+                g["discount"] += invoice.discount_amount
+                g["rounding"] += invoice.rounding_adjustment
+                g["net"] += invoice.net_amount
+                g["credit"] += credit
+                modes = paid[order.pk]
+            for k, v in modes.items():
                 g[f"pay_{k}"] += v
 
         with_other = any(g["pay_other"] for g in groups.values())
@@ -181,7 +183,7 @@ class Consolidated(Report):
                                                               DiscountSource.CARD_MANAGER)),
                 "complimentary": sum(1 for s in sources if s == DiscountSource.COMPLIMENTARY),
                 **{k: g[k] for k in ("bill", "tax", "discount", "rounding", "net", "credit")},
-                **(common.pay_na() if shares is not None else {f"pay_{k}": g[f"pay_{k}"] for k in common.PAY_KEYS}),
+                **{f"pay_{k}": g[f"pay_{k}"] for k in common.PAY_KEYS},
                 "actual": g["net"] - g["credit"],
             }))
 
