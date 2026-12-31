@@ -66,6 +66,25 @@
     hidden.addEventListener('change', function () { hidden.form.submit(); });
   });
 
+  // After Back, Forward or a reload the browser puts the last picks back into
+  // the filter bar, whatever list the server sent. Show the filters of the list
+  // on screen again: the values the page was rendered with.
+  window.addEventListener('pageshow', function (event) {
+    var opened = (performance.getEntriesByType('navigation')[0] || {}).type;
+    if (!event.persisted && opened === 'navigate') return;
+    root.querySelectorAll('form[data-scr-autosubmit]').forEach(function (form) {
+      form.querySelectorAll('select').forEach(function (select) {
+        var shown = select.querySelector('option[selected]');
+        select.selectedIndex = shown ? shown.index : 0;
+      });
+      form.querySelectorAll('input[type=text], input[type=search], input[type=date], input[type=hidden]').forEach(function (input) {
+        var shown = input.getAttribute('value') || '';
+        if (input._flatpickr) window.BykyDate.setValue(input, shown);
+        else input.value = shown;
+      });
+    });
+  });
+
   // A row that opens its record (tr[data-scr-href]): the whole row is the
   // target; a link or button inside it keeps its own click.
   root.querySelectorAll('tr[data-scr-href]').forEach(function (row) {
