@@ -48,6 +48,7 @@ from apps.rental.models import (
     SuspenseStatus,
     full_number,
 )
+from apps.rental.request_links import back_to_list, with_list
 from core import money
 from core.ordering import recent_first
 from core.timezones import business_date_for, zone_for
@@ -1150,6 +1151,10 @@ class RequestListView(RentalScreenView):
         wanted = list(page.object_list)
         loaded = {pk: req for pk, req in rows.in_bulk([pk for pk, _, src in wanted if src == "request"]).items()}
         loaded.update(cards.in_bulk([pk for pk, _, src in wanted if src == "card"]))
+        request_rows = [_card_row(loaded[pk], zone) if src == "card" else _request_row(loaded[pk], zone)
+                        for pk, _, src in wanted if pk in loaded]
+        for row in request_rows:
+            row["detail_url"] = with_list(row["detail_url"], params, tab, page.number)
         filters = params.copy()
         for key in ("page", "tab"):
             filters.pop(key, None)
@@ -1162,10 +1167,7 @@ class RequestListView(RentalScreenView):
                       + sum(card_status.get(s, 0) for s in CARD_TABS[value])}
                      for value, label, states in REQUEST_TABS],
             "filter_query": filters.urlencode(),
-            "rows": [
-                _card_row(loaded[pk], zone) if src == "card" else _request_row(loaded[pk], zone)
-                for pk, _, src in wanted if pk in loaded
-            ],
+            "rows": request_rows,
             "page": page, "query": query.urlencode(), "params": params,
             "filtered": any(params.get(k) for k in ("q", "kind", "branch", "from", "to")),
             "branches": list(branches_for(user).filter(is_active=True).order_by("name").values("id", "name")),
@@ -1239,7 +1241,8 @@ class RequestDetailView(RentalScreenView):
             "revoked_by": req.revoked_by.display_name if req.revoked_by_id else "",
             "tablet": req.device.device_registration_id if req.device_id else "",
             "order_url": reverse("rental-order-detail", args=[order.pk]),
-            "list_url": reverse("rental-request-list"),
+            "list_url": back_to_list(
+                self.request.GET, next(value for value, _, states in REQUEST_TABS if req.status in states)),
             "approve_url": reverse("rental-request-approve", args=[req.pk]),
             "reject_url": reverse("rental-request-reject", args=[req.pk]),
             "revoke_url": reverse("rental-request-revoke", args=[req.pk]),

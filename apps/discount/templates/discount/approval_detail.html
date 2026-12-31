@@ -31,7 +31,7 @@
       <h1 class="scr-title">{{ claim.customer }}</h1>
     </div>
     <div class="scr-head-actions">
-      <a href="{{ list_url }}&amp;tab={{ back_tab }}" class="scr-btn-secondary">Back</a>
+      <a href="{{ list_url }}" class="scr-btn-secondary">Back</a>
       {% if claim.status == "pending" and perm.approve %}
       <button type="button" class="scr-btn-danger" data-scr-modal-open="claim-decision" data-decision="reject">Reject</button>
       {# Approves at once, no remarks dialog (client, 24 Nov 2026). #}
