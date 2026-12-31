@@ -102,6 +102,37 @@ def test_the_sidebar_folds_card_approval_into_requests(client_in, card):
     assert "Card Discount Approval" in client_in.get(f"/discount/approval/{card.pk}/").content.decode()
 
 
-def test_the_card_detail_goes_back_to_requests(client_in, card):
-    body = client_in.get(f"/discount/approval/{card.pk}/").content.decode()
-    assert "/rental/request/list/?kind=card_discount&amp;tab=pending" in body
+def test_the_card_detail_opened_elsewhere_goes_back_to_its_tab_unfiltered(client_in, card):
+    response = client_in.get(f"/discount/approval/{card.pk}/")
+    assert response.context["list_url"] == f"{LIST}?tab=pending"
+    assert "kind=card_discount" not in response.content.decode()
+
+
+@pytest.mark.parametrize("query", [
+    "tab=pending",                                          # All kinds stays All kinds
+    "tab=pending&kind=card_discount",
+    "tab=pending&q=ORD+%26+1&from=2020-01-01&to=2099-01-01",
+])
+def test_back_opens_the_list_as_it_was(client_in, card, query):
+    """The row's link carries the tab and filters; Back uses them (client, 31 Dec 2026)."""
+    card.order.order_no = "ORD & 1"
+    card.order.save(update_fields=["order_no"])
+    rows = client_in.get(f"{LIST}?{query}").context["rows"]
+    url = next(row["detail_url"] for row in rows if str(card.pk) in row["detail_url"])
+    assert client_in.get(url).context["list_url"] == f"{LIST}?{query}"
+
+
+def test_back_keeps_the_page_and_drops_unknown_parameters(client_in, card):
+    response = client_in.get(f"/discount/approval/{card.pk}/?tab=approved&page=3&next=//evil.example")
+    assert response.context["list_url"] == f"{LIST}?tab=approved&page=3"
+
+
+def test_an_operator_request_goes_back_to_its_list_too(client_in, card):
+    now = timezone.now()
+    req = OrderRequest.objects.create(
+        id=uuid7(), kind=OrderRequestKind.COMPLIMENTARY, company=card.order.company, branch=card.order.branch,
+        order=card.order, status=OrderRequestStatus.CLOSED, requested_at=now, closed_at=now)
+    page = f"/rental/request/{req.pk}/"
+    assert client_in.get(page).context["list_url"] == f"{LIST}?tab=closed"
+    row = client_in.get(f"{LIST}?tab=closed&kind=complimentary").context["rows"][0]
+    assert client_in.get(row["detail_url"]).context["list_url"] == f"{LIST}?tab=closed&kind=complimentary"
