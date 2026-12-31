@@ -27,6 +27,7 @@ from apps.portal.services import has_permission
 from apps.rental import order_status
 from apps.rental.counted import counted
 from apps.rental.models import OrderItemStatus, OrderStatus
+from apps.rental.request_links import back_to_list
 from core import money
 from core.ordering import recent_first
 from core.timezones import zone_for
@@ -368,9 +369,8 @@ class ApprovalDetailView(DiscountScreenView):
                 status=ClaimStatus.REDEEMED)).count(),
             "usage": claim.card_discount.usage_label,
             # Card-discount requests are listed in Requests (owner, 3 Nov 2026).
-            "list_url": f"{reverse('rental-request-list')}?kind=card_discount",
-            "back_tab": {ClaimStatus.REDEEMED: "approved", ClaimStatus.CANCELLED: "closed"}.get(
-                claim.status, claim.status),
+            "list_url": back_to_list(self.request.GET, {
+                ClaimStatus.REDEEMED: "approved", ClaimStatus.CANCELLED: "closed"}.get(claim.status, claim.status)),
             "approve_url": reverse("discount-approval-approve", args=[claim.pk]),
             "reject_url": reverse("discount-approval-reject", args=[claim.pk]),
             "revoke_url": reverse("discount-approval-revoke", args=[claim.pk]),
